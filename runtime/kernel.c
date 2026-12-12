@@ -344,6 +344,24 @@ static int g_ap_log;              // redirects logged so far (AP_LOG_N)
 static uintptr_t g_gen_lo, g_gen_hi;   // host code of the lifted modules: first and last function start
 static uint64_t g_ap_sent, g_ap_taken, g_ap_host, g_ap_pc, g_ap_deferred, g_ap_fail, g_ap_spin_ok;
 void kern_ap_stub(void);
+#ifdef _WIN32
+void kern_ap_stub_sse(void);
+static int kern_cpu_has_avx(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+        __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1), "c"(0));
+        int ok = ((ecx & (1u << 27)) != 0) && ((ecx & (1u << 28)) != 0);
+        if (ok) {
+            uint32_t xlo = 0, xhi = 0;
+            __asm__ volatile("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
+            ok = (xlo & 0x6u) == 0x6u;
+        }
+        cached = ok;
+    }
+    return cached;
+}
+#endif
 
 static void ap_init(void) {
     if (g_ap >= 0) return;
@@ -489,6 +507,89 @@ __asm__(".text\n"
         "    popfq\n"
         "    leaq 8(%rsp), %rsp\n"
         "    jmpq *-8(%rsp)\n"
+        ".seh_endproc\n"
+        ".globl kern_ap_stub_sse\n"
+        ".def kern_ap_stub_sse; .scl 2; .type 32; .endef\n"
+        ".p2align 4\n"
+        "kern_ap_stub_sse:\n"
+        ".seh_proc kern_ap_stub_sse\n"
+        "    leaq -8(%rsp), %rsp\n"
+        ".seh_stackalloc 8\n"
+        "    pushfq\n"
+        ".seh_stackalloc 8\n"
+        "    pushq %rax\n"
+        ".seh_pushreg %rax\n"
+        "    pushq %rcx\n"
+        ".seh_pushreg %rcx\n"
+        "    pushq %rdx\n"
+        ".seh_pushreg %rdx\n"
+        "    pushq %r8\n"
+        ".seh_pushreg %r8\n"
+        "    pushq %r9\n"
+        ".seh_pushreg %r9\n"
+        "    pushq %r10\n"
+        ".seh_pushreg %r10\n"
+        "    pushq %r11\n"
+        ".seh_pushreg %r11\n"
+        "    pushq %rbp\n"
+        ".seh_pushreg %rbp\n"
+        "    movq %rsp, %rbp\n"
+        ".seh_setframe %rbp, 0\n"
+        ".seh_endprologue\n"
+        "    andq $-16, %rsp\n"
+        "    subq $320, %rsp\n"
+        "    movaps %xmm0, 64(%rsp)\n"
+        "    movaps %xmm1, 80(%rsp)\n"
+        "    movaps %xmm2, 96(%rsp)\n"
+        "    movaps %xmm3, 112(%rsp)\n"
+        "    movaps %xmm4, 128(%rsp)\n"
+        "    movaps %xmm5, 144(%rsp)\n"
+        "    movaps %xmm6, 160(%rsp)\n"
+        "    movaps %xmm7, 176(%rsp)\n"
+        "    movaps %xmm8, 192(%rsp)\n"
+        "    movaps %xmm9, 208(%rsp)\n"
+        "    movaps %xmm10, 224(%rsp)\n"
+        "    movaps %xmm11, 240(%rsp)\n"
+        "    movaps %xmm12, 256(%rsp)\n"
+        "    movaps %xmm13, 272(%rsp)\n"
+        "    movaps %xmm14, 288(%rsp)\n"
+        "    movaps %xmm15, 304(%rsp)\n"
+        "    stmxcsr 32(%rsp)\n"
+        "    movl $0x1f80, 36(%rsp)\n"
+        "    ldmxcsr 36(%rsp)\n"
+        "    cld\n"
+        "    call kern_ap_rip\n"
+        "    movq %rax, 72(%rbp)\n"
+        "    call kern_ap_yield\n"
+        "    ldmxcsr 32(%rsp)\n"
+        "    movaps 64(%rsp), %xmm0\n"
+        "    movaps 80(%rsp), %xmm1\n"
+        "    movaps 96(%rsp), %xmm2\n"
+        "    movaps 112(%rsp), %xmm3\n"
+        "    movaps 128(%rsp), %xmm4\n"
+        "    movaps 144(%rsp), %xmm5\n"
+        "    movaps 160(%rsp), %xmm6\n"
+        "    movaps 176(%rsp), %xmm7\n"
+        "    movaps 192(%rsp), %xmm8\n"
+        "    movaps 208(%rsp), %xmm9\n"
+        "    movaps 224(%rsp), %xmm10\n"
+        "    movaps 240(%rsp), %xmm11\n"
+        "    movaps 256(%rsp), %xmm12\n"
+        "    movaps 272(%rsp), %xmm13\n"
+        "    movaps 288(%rsp), %xmm14\n"
+        "    movaps 304(%rsp), %xmm15\n"
+        "    movq %rbp, %rsp\n"
+        "    popq %rbp\n"
+        "    popq %r11\n"
+        "    popq %r10\n"
+        "    popq %r9\n"
+        "    popq %r8\n"
+        "    popq %rdx\n"
+        "    popq %rcx\n"
+        "    popq %rax\n"
+        "    popfq\n"
+        "    leaq 8(%rsp), %rsp\n"
+        "    jmpq *-8(%rsp)\n"
         ".seh_endproc\n");
 #else
 // The System V version: rsi and rdi are volatile there too, and the interrupted code may keep data in the 128 bytes
@@ -612,7 +713,11 @@ static int ap_try(RtThread *w) {
     } else {
         o->ap_rip = rip;
         o->ap_pending = 1;
+#ifdef _WIN32
+        to = (uint64_t)(uintptr_t)(kern_cpu_has_avx() ? kern_ap_stub : kern_ap_stub_sse);
+#else
         to = (uint64_t)(uintptr_t)kern_ap_stub;
+#endif
     }
     if (!plat_intr_resume(o->hthr, to)) {
         o->ap_pending = 0;

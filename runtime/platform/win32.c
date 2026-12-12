@@ -651,15 +651,28 @@ int plat_mem_read(uint64_t addr, void *out, size_t n) {
     return ReadProcessMemory(GetCurrentProcess(), (const void *)(uintptr_t)addr, out, n, &got) && got == n;
 }
 
-int plat_mem_readable(uint64_t addr, uint64_t n) {
+int plat_mem_readable_span(uint64_t addr, uint64_t n, uint64_t *span_lo, uint64_t *span_hi) {
+    uint64_t lo = 0, hi = 0;
     for (uint64_t a = addr, end = addr + n; a < end || a == addr;) {
         MEMORY_BASIC_INFORMATION mbi;
         if (!VirtualQuery((void *)(uintptr_t)a, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return 0;
         if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
-        a = (uint64_t)(uintptr_t)mbi.BaseAddress + mbi.RegionSize;
-        if (a >= end) return 1;
+        uint64_t rlo = (uint64_t)(uintptr_t)mbi.BaseAddress;
+        uint64_t rhi = rlo + (uint64_t)mbi.RegionSize;
+        if (!hi) { lo = rlo; hi = rhi; }
+        else if (rlo == hi) { hi = rhi; }
+        a = rhi;
+        if (a >= end) {
+            if (span_lo) *span_lo = lo;
+            if (span_hi) *span_hi = hi;
+            return 1;
+        }
     }
     return 1;
+}
+
+int plat_mem_readable(uint64_t addr, uint64_t n) {
+    return plat_mem_readable_span(addr, n, NULL, NULL);
 }
 
 void *plat_aligned_alloc(size_t size, size_t align) { return _aligned_malloc(size, align); }

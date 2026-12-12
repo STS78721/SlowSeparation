@@ -48,7 +48,16 @@ typedef struct VkCtx {
         gpu_is_intel,
         gpu_is_intel_arc,
         has_astc_ldr,                       // textureCompressionASTC_LDR (enabled when reported)
-        has_depth_bounds;                   // VkPhysicalDeviceFeatures.depthBounds (enabled when reported)
+        has_depth_bounds,                   // VkPhysicalDeviceFeatures.depthBounds (enabled when reported)
+        has_maintenance5,                   // Vulkan 1.4 core: inline shader modules + misc maintenance
+        has_maintenance6,                   // Vulkan 1.4 core: descriptor/pipeline layout maintenance
+        has_host_image_copy,                // Vulkan 1.4 core: direct CPU->VRAM texture uploads (no staging/submit)
+        has_host_image_copy_src,            // Vulkan 1.4 core: direct VRAM->CPU readbacks (UMA/iGPU fast-path)
+        has_index_type_uint8;               // Vulkan 1.4 core: native VK_INDEX_TYPE_UINT8
+    uint32_t api_version;                   // negotiated VK_API_VERSION_1_4 or VK_API_VERSION_1_3
+    PFN_vkCopyMemoryToImage copy_memory_to_image;
+    PFN_vkCopyImageToMemory copy_image_to_memory;
+    PFN_vkTransitionImageLayout transition_image_layout;
     // Feedback loops (maxwell.md 1.9, vk_exec_draw.c feedback_prepare): a draw samples a target of its open pass that
     // an earlier draw of the pass wrote. TOTK_FEEDBACK=0: VK_FEEDBACK_OFF (sampled in GENERAL without a barrier, the
     // old behaviour); VK_FEEDBACK_LAYOUT with VK_EXT_attachment_feedback_loop_layout and dynamicRenderingLocalRead

@@ -9,7 +9,8 @@ romfs = ./romfs
 [performance]
 timer_1ms = 1
 replay_async = 0
-LANG = en-US
+vk14 = 1
+LANG = auto
 MENU_LANG = en
 
 [display]
@@ -28,7 +29,7 @@ vk_present = mailbox
 color_preset = default
 
 [graphics]
-# original = the console tier (1920x1080 docked); 720 | 900 | 1080 | 1440 (2560x1440) | 2160 (4K)
+# original = the console tier (1920x1080 docked); 720 | 900 | 1080 | 1440 (2560x1440) | 2160 (4K) | Ultrawide (2560x1080, 3440x1440, 5120x1440)
 resolution = original
 aniso = 16
 

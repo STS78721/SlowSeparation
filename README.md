@@ -6,12 +6,13 @@
 
 ### Fast Fusion, running natively on Windows PC
 
-*A static recompilation of the Nintendo Switch 2 game, not an emulator.*
+*A 100% Pure-Rust static recompilation of the Nintendo Switch 2 game, not an emulator.*
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-requirements)
-[![Vulkan](https://img.shields.io/badge/Vulkan-1.3-AC162C?style=for-the-badge&logo=vulkan&logoColor=white)](#-under-the-hood)
-[![Game version](https://img.shields.io/badge/game-1.0.0-40E0FF?style=for-the-badge&labelColor=0B0A1F)](#-quick-start)
-[![Release](https://img.shields.io/badge/release-Alpha%200.1.2d-FF2E88?style=for-the-badge&labelColor=0B0A1F)](https://github.com/STS78721/SlowSeparation/releases)
+[![Vulkan](https://img.shields.io/badge/Vulkan-1.4%20%7C%201.3-AC162C?style=for-the-badge&logo=vulkan&logoColor=white)](#-under-the-hood)
+[![Toolchain](https://img.shields.io/badge/pipeline-100%25%20Pure--Rust-DEA584?style=for-the-badge&logo=rust&logoColor=white)](#-under-the-hood)
+[![Game version](https://img.shields.io/badge/game-1.4.0%20%7C%201.0.0-40E0FF?style=for-the-badge&labelColor=0B0A1F)](#-quick-start)
+[![Release](https://img.shields.io/badge/release-0.2.0-FF2E88?style=for-the-badge&labelColor=0B0A1F)](https://github.com/STS78721/SlowSeparation/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0%2B-blue?style=for-the-badge)](#-credits--licence)
 
 **[Quick start](#-quick-start)** · **[Features](#-highlights)** · **[Status](#-status)** · **[How it works](#-under-the-hood)** · **[Changelog](CHANGELOG.md)** · **[Credits](#-credits--licence)**
@@ -21,10 +22,10 @@
 ---
 
 > [!IMPORTANT]
-> **No game files are included.** You need your own legally dumped copy of **Fast Fusion (1.0.0)**: `exefs` and `romfs`. This repository contains only the recompiler, the runtime, the launcher, and the setup tools.
+> **No game files are included.** You need your own legally dumped copy of **Fast Fusion (`1.4.0` Pure Update or `1.0.0` launch release)** as a `.nup` container or extracted `exefs` + `romfs`. This repository contains only the recompiler, the runtime, the launcher, and the setup tools.
 
 > [!NOTE]
-> **Current release: `Alpha 0.1.2d`**, adding full 4-player local split-screen multi-controller support (with hot-plugging, per-controller button layouts, per-player HD rumble, and per-player motion sensors) and fixing the corrupted P1 profile avatar texture in Multiplayer. It starts on a balanced baseline (`1920x1080` windowed, Original internal resolution, AMD FSR, Frame Generation Off, 60 FPS) so every system boots smoothly. Raise the internal resolution up to native 4K anytime in `FFLauncher` or in-game (`F1`). This is an alpha: expect rough edges outside the tested races.
+> **Current release: `0.2.0`** — rebuilt on the **100% Pure-Rust `SteelTemple-RS` pipeline** (zero Python runtime, zero `.NET` runtime) with **dual Fast Fusion `v1.4.0` + `v1.0.0` support**, **automatic Vulkan 1.4 fast-path** (auto-fallback to Vulkan 1.3), **66× faster track loading & zero in-race micro-stutters**, **universal SSE4.2 (`x86-64-v2`) runtime compatibility**, **native Hor+ Ultrawide (`21:9` / `32:9` / `16:10`)**, and **warm-route + GPL shader prewarming**. Clean installs start on a safe, hardware-agnostic baseline (`1920x1080` windowed, Original 1:1 internal resolution, 60 FPS); raise resolution up to native 4K or Ultrawide anytime in `FFLauncher` or in-game (`F1`).
 
 ## ✨ Highlights
 
@@ -32,26 +33,26 @@
 <tr>
 <td width="50%" valign="top">
 
-### 🚀 Native code, not emulation
-Every ARM64 instruction of `rtld`, `main`, `subsdk0`, `subsdk1`, and `sdk` is translated **ahead of time** into C and compiled natively on your PC into `ff.exe`. No CPU interpreter runs while you race.
+### 🦀 100% Pure-Rust Pipeline & SM86 Shader Compiler
+Every ARM64 instruction of `main`, `subsdk0`, `subsdk1`, and `sdk` is lifted ahead of time by `st-recomp.exe` (**~0.6s**) and compiled natively into `ff.exe` (**~18s**). Switch 2 Ampere (`SM86`) shaders compile natively via Pure-Rust `st-sm86-spirv` (`ns2_xlate.exe`) with **zero Python** and **zero `.NET`** dependencies.
 
-### 🔭 True 1:1 resolution, up to 4K
-On console the race renders at half size and is upscaled. SlowSeparation renders it **1:1** at **Original**, **720p**, **900p**, **1080p**, **1440p** (2560x1440), or **2160p** (native 4K), with the dynamic resolution shrink turned off, plus AMD FSR 1.0 and anisotropic filtering up to 16x.
+### ⚡ Automatic Vulkan 1.4 Fast-Path & 66× Faster Loads
+Automatically activates **Vulkan 1.4** (`maintenance5`, `maintenance6`, `host_image_copy`, `uint8` indices) on supported drivers with transparent Vulkan 1.3 fallback (`NS2_VK14=0` toggle). Span-cached memory validation eliminates track-load freezes (Mercium load cut from **25.7s → 0.38s**) and in-race allocation spikes for a locked **60.0 FPS**.
 
-### 🌤️ The sky stays blue
-The full-resolution path used to lose the skybox to a black void. A texture-cache fix makes the depth copy the sky reads land in the right image, so clouds and sky render at every resolution.
+### 🔭 True 1:1 Resolution (up to 4K) & Hor+ Ultrawide
+Renders natively at **1:1** (`720p`, `900p`, `1080p`, `1440p`, `2160p` 4K, and **Hor+ Ultrawide** `2560x1080` / `3440x1440` / `5120x1440` / `1920x1200`), with dynamic resolution shrink disabled, AMD FSR 1.0, 16× anisotropic filtering, and full skybox/cloud/mountain rendering.
 
 </td>
 <td width="50%" valign="top">
 
-### 🎮 Switch-2-style settings menu
-Press **F1** or **Esc** (or the **PS / Touchpad / Guide** button, or **Minus + Plus** on a controller) for the native settings overlay in the **SteelTemple SlowSeparation** theme: midnight indigo, hot-magenta and cyan neon, speed streaks and an anti-grav racer emblem (plus Light and Dark themes). Settings save to `ff.ini`.
+### 🎮 Dual Version (`1.4.0` + `1.0.0`) & 4-Player Split-Screen
+Supports both **Fast Fusion `v1.4.0` (Pure Update)** and **`v1.0.0` (Launch Release)** automatically in one runtime (`libffrt.a`), with 4-player local split-screen controllers (`P1`–`P4`), per-player button layouts, HD Rumble, and motion sensors.
 
-### 🖥️ Setup Wizard & FFLauncher
-Install with **SteelTemple FF-SlowSeparation Setup** (`Full-Setup-Wizard.exe`) or the portable archive. The bundled LLVM-MinGW, Ninja, and Python build `ff.exe` locally from your own dump, no external tools required. FFLauncher checks GitHub Releases and installs updates in place.
+### 🖥️ Native MSVC Setup Wizard & Rust `FFLauncher`
+Install cleanly with **`Full-Setup-Wizard.exe`** (~81 MiB) or **`Portable-StandAlone.zip`**. The native Rust `FFLauncher` verifies `.nup` or folder dumps, overlays `v1.4.0` updates automatically, compiles `ff.exe` with live Ninja progress, and includes **1-click Shader Prewarming** (muted warm route + `--prepare-shaders` GPL cache warm-up).
 
-### 🕹️ Controllers & saves that stay yours
-Works out of the box with Xbox, DualSense, Switch / Switch 2 Pro controllers, and keyboard. Includes mod folder shortcuts and timestamped save backup snapshots inside `FFLauncher`.
+### 🛡️ Universal SSE4.2 Runtime & Locale Safety
+Shipped `libffrt.a` targets universal **`x86-64-v2` (SSE4.2)** with runtime CPUID-gated AVX preemption so older CPUs never hit illegal-instruction crashes, while client builds automatically tune generated code for your CPU. Game Language clamps cleanly to Fast Fusion's 6 shipped languages (`en-US`, `ja`, `fr`, `de`, `it`, `es`).
 
 </td>
 </tr>
@@ -61,91 +62,76 @@ Works out of the box with Xbox, DualSense, Switch / Switch 2 Pro controllers, an
 
 | Area | State |
 |---|---|
-| Boot, menus, vehicle select | ✅ Working |
-| Races (tested: first track, full HUD, AI field) | ✅ Locked 60 FPS at 1080p, 1440p, and native 4K 1:1 (Alpha 0.1.1) |
-| Sky, clouds, lighting, reflections at 1:1 | ✅ Fixed in Alpha 0.1.0a |
-| Internal resolution (`original` – `2160p`) | ✅ Working |
-| Audio & controller input | ✅ Working |
-| Other tracks, cups, handheld mode | ⚠️ Not yet verified |
+| Boot, menus, vehicle select, Fusion Shop | ✅ Working (1:1 ortho preview framing) |
+| Races (full HUD, skybox, lighting, reflections, AI) | ✅ Locked 60.0 FPS at 1080p, 1440p, 4K & Ultrawide |
+| Track loading & in-race frame pacing | ✅ Fixed in `0.2.0` (66× faster loads, 0 in-race spikes) |
+| Game versions (`1.4.0` Pure Update & `1.0.0` Base) | ✅ Both supported & SHA-256 verified |
+| Vulkan 1.4 Fast-Path & Vulkan 1.3 fallback | ✅ Automatic runtime detection (`NS2_VK14=0\|1`) |
+| 4-player local split-screen, HD Rumble, Gyro | ✅ Working |
 | Online play | ❌ Not supported, by design |
 
 ## 🚀 Quick start
 
 **1. Install FF-SlowSeparation**
 
-Download the latest **`Alpha 0.1.2d`** release from the **[Releases page](https://github.com/STS78721/SlowSeparation/releases)**:
-- Run **`SteelTemple-FF-SlowSeparation-Alpha-0.1.2d-Full-Setup-Wizard.exe`** (no administrator rights needed), or extract **`Portable-StandAlone.zip`**.
+Download the latest **`0.2.0`** release from the **[Releases page](https://github.com/STS78721/SlowSeparation/releases)**:
+- Run **`SteelTemple-FF-SlowSeparation-0.2.0-Full-Setup-Wizard.exe`** (no administrator rights needed), or extract **`Portable-StandAlone.zip`**.
+- Upgrading from Alpha `0.1.x`? Run **`Full-Setup-Wizard.exe`** or extract **`Update.zip`** over your existing folder — your `profile/` saves and `ff.ini` settings are preserved untouched.
 
-**2. Set up from your Fast Fusion 1.0.0 dump**
+**2. Set up from your Fast Fusion `1.4.0` or `1.0.0` dump**
 
-Open **FFLauncher** → **SETUP FROM DUMP**, then pick one of:
-- your `exefs` and `romfs` folders (ExeFS: `main`, `main.npdm`, `rtld`, `sdk`, `subsdk0`, `subsdk1`),
-- a dump / NUP-extracted folder (flat ExeFS+RomFS, or `updates\<ver>\exefs` with an optional base), or
-- a `.nup` container (**.NUP…**).
+Open **`FFLauncher.exe`** → **Setup & Build**, then pick your `.nup` container (**Pick .NUP**) or extracted dump folder (**Pick Folder** containing `exefs/` + `romfs/`).
 
-Click **VERIFY & BUILD FF.EXE**. It runs five steps: checks the SHA-256 hashes against Fast Fusion **1.0.0**, packs RomFS, lifts ARM64 to C, builds `ff.exe`, and **pre-warms every shader** (below). A hash mismatch means the dump is not 1.0.0 or the path points at the wrong folder; another version is never accepted silently.
+Click **RUN SETUP & BUILD GAME**. `st-recomp.exe` verifies all 6 ExeFS SHA-256 hashes (automatically detecting `v1.4.0` Pure Update or `v1.0.0` base), packs RomFS, lifts all 4 ARM64 modules (`main`, `subsdk0`, `subsdk1`, `sdk`), and compiles + links `ff.exe` natively on your PC.
 
 > [!TIP]
-> **Shader pre-warm (step 5/5).** Like MKW-THWOMP's warm step, setup readies the shaders before your first race: [`tools/prepare_shaders.py`](tools/prepare_shaders.py) lists every shader in your dump's ExeFS and RomFS and runs `ff.exe --prepare-shaders`, which translates each one into the shader cache and builds its pipeline libraries once, so the GPU driver's own cache is warm too. FFLauncher repeats it after an update that changes the translator.
+> **1-Click Shader Prewarming:** After building `ff.exe`, click **PREWARM SHADERS** in `FFLauncher`. It runs a short 24-second muted warm route on a temporary scratch profile (never touching your saves) to record exact menu/vehicle/race shaders, translates them with Pure-Rust `st-sm86-spirv`, and runs `ff.exe --prepare-shaders` to warm all Vulkan Graphics Pipeline Libraries into your GPU driver cache (~100 ms).
 
-**3. Race**: click **PLAY FAST FUSION** (or run `ff.exe`).
-
-<details>
-<summary>Building from source (developers)</summary>
-
-```bat
-python tools\check_content.py
-python recomp\gen.py --exefs "<dump>\exefs" --out generated\ff100 --patches recomp\patches-ff100.txt --modules main,subsdk0,subsdk1,sdk
-python tools\pack_romfs.py --dir "<dump>\romfs" --out build\extracted\ff100\romfs
-python tools\build_game.py --version ff100 --gen generated\ff100 --exefs "<dump>\exefs" --romfs build\extracted\ff100\romfs
-python tools\make_ff_icons.py
-python tools\build_ff_release.py
-```
-
-</details>
+**3. Race:** click **PLAY FAST FUSION** (or run `ff.exe`).
 
 ## 🖥️ Requirements
 
 | | Minimum | Recommended |
 |---|---|---|
-| OS | Windows 10 64-bit | Windows 11 |
-| CPU | x86-64 with AVX2 | 8 cores or more |
-| GPU | Vulkan 1.3, 6 GB VRAM | NVIDIA RTX 30/40/50 or AMD RX 6000/7000, 8+ GB VRAM (12+ GB for 4K) |
+| OS | Windows 10 64-bit | Windows 11 64-bit |
+| CPU | x86-64 with SSE4.2 (`x86-64-v2`) | 8+ cores with AVX2 (`x86-64-v3`) |
+| GPU | Vulkan 1.3, 6 GB VRAM | Vulkan 1.4 GPU (NVIDIA RTX 30/40/50 or AMD RX 6000/7000/9000), 8+ GB VRAM (12+ GB for 4K) |
 | RAM | 16 GB | 32 GB |
 | Disk | ~15 GB free during setup | NVMe SSD |
 
 ## ⚙️ Settings
 
-Press **F1** / **Esc** in game, or configure before launch in **FFLauncher**. Settings save to `ff.ini` next to `ff.exe` (template: [`ff.ini.example`](ff.ini.example)), and any option can also be overridden with `NS2_` / `TOTK_` environment variables.
+Press **F1** / **Esc** (or **PS / Touchpad / Guide**, or **Minus + Plus**) in game, or configure before launch in **`FFLauncher.exe`**. Settings save to `ff.ini` next to `ff.exe` (template: [`ff.ini.example`](ff.ini.example)), and any option can also be overridden with `NS2_` / `TOTK_` environment variables.
 
 | Setting | Values | Notes |
 |---|---|---|
-| `[graphics] resolution` | `original` · `720` · `900` · `1080` · `1440` · `2160` | Internal frame size, rendered 1:1. Restart to apply. |
+| `[graphics] resolution` | `original` · `720` · `900` · `1080` · `1440` · `2160` · `2560x1080` · `3440x1440` · `5120x1440` | Internal 1:1 frame size (including native Hor+ Ultrawide). Restart to apply. |
 | `[graphics] aniso` | `game` · `2` · `4` · `8` · `16` | Minimum anisotropic filtering on track surfaces. |
-| `[display] res_hook` | `1` · `0` | The Fast Fusion resolution hooks; `0` keeps the console's half-size race render. |
-| `[language] menu_theme` | `fusion` · `light` · `dark` | F1 menu theme. |
+| `[performance] vk14` | `1` · `0` | Automatic Vulkan 1.4 fast-path (`0` forces Vulkan 1.3). |
+| `[display] res_hook` | `1` · `0` | Fast Fusion 1:1 resolution hooks (`0` keeps console half-size race render). |
+| `[language] menu_theme` | `fusion` · `light` · `dark` | F1 settings menu theme. |
 
 ## 🔧 Under the hood
 
 ```mermaid
 flowchart LR
-    A[Your dump<br/>exefs + romfs] --> B[recomp/<br/>ARM64 → C lifter]
-    B --> C[Generated C]
-    C --> D[LLVM Clang + Ninja<br/>on your PC]
-    E[runtime/<br/>NVN 2 on Vulkan,<br/>Horizon OS, F1 menu] --> F[ff.exe 🏁]
+    A["Your dump (.nup or exefs + romfs)"] --> B["st-recomp.exe (Rust)<br/>SHA-256 verify + ARM64 lifter"]
+    B --> C["Generated C (76,726 funcs)"]
+    C --> D["Bundled LLVM Clang + Ninja"]
+    E["libffrt.a (SSE4.2)<br/>NVN 2 on Vulkan 1.4/1.3,<br/>Horizon OS, F1 menu"] --> F["ff.exe"]
     D --> F
-    A --> G[pack_romfs.py<br/>RomFS image] --> F
+    A --> G["st-recomp pack-romfs<br/>RomFS image"] --> F
+    H["st-sm86-spirv (Rust)<br/>SM86 to SPIR-V"] --> F
 ```
 
-- **CPU:** Fast Fusion's ARM64 modules are lifted statically to C ([`recomp/`](recomp/)); [`runtime/`](runtime/) supplies the Horizon OS kernel, memory management, audio, input, and the settings UI.
-- **GPU:** Switch 2 NVN 2 commands translate onto **Vulkan 1.3** with Graphics Pipeline Libraries, Ampere (`SM86`) shader lowering, AMD FSR 1.0, and frame-generation pacing.
-- **Resolution:** [`runtime/resolution.c`](runtime/resolution.c) wraps the game's canvas setters, camera frame-buffer scale, render-target builders, and DLSS setup so the race renders at the chosen size, 1:1.
-- **Icons:** the SlowSeparation icons are original art drawn by [`tools/make_ff_icons.py`](tools/make_ff_icons.py); no game artwork is used.
-- **Release versioning:** [`VERSION`](VERSION) drives the version label across the Setup Wizard, `FFLauncher`, Windows Installed Apps, and the F1 menu (`Alpha 0.1.2d`), alongside [`CHANGELOG.md`](CHANGELOG.md).
+- **CPU:** Fast Fusion's ARM64 modules (`main`, `subsdk0`, `subsdk1`, `sdk`) are statically lifted to C by `st-recomp.exe` in under a second; [`runtime/`](runtime/) supplies Horizon OS services, memory management, audio, 4-player input, and the settings UI.
+- **GPU:** Switch 2 NVN 2 commands translate onto **Vulkan 1.4** (automatic fallback to Vulkan 1.3) with Graphics Pipeline Libraries, Pure-Rust Ampere (`SM86`) SPIR-V compilation (`st-sm86-spirv`), GPU block-linear deswizzling, AMD FSR 1.0, and frame pacing.
+- **Resolution & Ultrawide:** [`runtime/resolution.c`](runtime/resolution.c) hooks both `v1.4.0` and `v1.0.0` canvas setters, camera frame-buffer scaling, render-target builders, DLSS setup, and pool sizing (`video:buffers`), with span-cached memory checks (`plat_mem_readable_span`) for zero-stall texture allocation.
+- **Release versioning:** [`VERSION`](VERSION) drives the version label across the Setup Wizard, `FFLauncher`, Windows Installed Apps, and the F1 menu (`0.2.0`), alongside [`CHANGELOG.md`](CHANGELOG.md).
 
 ## 🙏 Credits & licence
 
-Part of the SteelTemple recomp family with **[MTF-ShadowRacket](https://github.com/STS78721/MTF-ShadowRacket)** and **[MKW-THWOMP](https://github.com/STS78721/MKW-THWOMP)**. Built on **Universal NS2 to PC**, **TotK Recomp**, **Eglantine** (Ampere SM86 shader lowering), **Ryujinx**, **MacNativeGames**, **SDL3**, **Dear ImGui**, **Vulkan Memory Allocator (VMA)**, **libopus**, **libvpx**, **dav1d**, **zstd**, and **FidelityFX FSR**.
+Part of the SteelTemple recomp family alongside **[SkywardTears](https://github.com/STS78721/SkywardTears)**, **[WildWinds](https://github.com/STS78721/WildWinds)**, **[MKW-THWOMP](https://github.com/STS78721/MKW-THWOMP)**, **[YATMB](https://github.com/STS78721/YATMB)**, **[dkb-BANANAS](https://github.com/STS78721/dkb-BANANAS)**, **[ORBIT](https://github.com/STS78721/ORBIT)**, **[SUNHOUND](https://github.com/STS78721/SUNHOUND)**, **[MTF-ShadowRacket](https://github.com/STS78721/MTF-ShadowRacket)**, and **[SMBWONDERBLOOM](https://github.com/STS78721/SMBWONDERBLOOM)**. Built on **SteelTemple-RS**, **Universal NS2 to PC**, **TotK Recomp**, **Eglantine** (Ampere SM86 shader lowering), **Ryujinx**, **MacNativeGames**, **SDL3**, **Dear ImGui**, **Vulkan Memory Allocator (VMA)**, **libopus**, **libvpx**, **dav1d**, **zstd**, and **FidelityFX FSR**.
 
 Licensed under the **GNU GPL v3 or later** (see [`LICENSE`](LICENSE)); permissive and third-party notices are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 

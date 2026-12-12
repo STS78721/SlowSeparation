@@ -537,8 +537,14 @@ static void row_game_lang(void) {
     const char *now = cfg_value("NS2_LANG");
     int cur = *now ? -1 : 0;
     int skip_ru = game_profile_has(GAME_QUIRK_NO_RU);
+    const RtGameProfile *gp = game_profile();
+    int is_ff = gp && gp->short_name && !strcmp(gp->short_name, "ff");
     for (int i = 0; i < (int)(sizeof langs / sizeof *langs); i++) {
         if (skip_ru && !strcmp(langs[i].code, "ru")) continue;
+        if (is_ff && strcmp(langs[i].code, "en-US") && strcmp(langs[i].code, "ja") &&
+            strcmp(langs[i].code, "fr") && strcmp(langs[i].code, "de") &&
+            strcmp(langs[i].code, "it") && strcmp(langs[i].code, "es"))
+            continue;
         vals[n] = langs[i].code;
         names[n] = menu_text(langs[i].name);
         if (*now && !strcmp(ui_text_lang(now), ui_text_lang(vals[n]))) cur = n;   // en-GB is English too

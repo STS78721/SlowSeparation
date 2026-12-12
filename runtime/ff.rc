@@ -1,5 +1,33 @@
-/* SteelTemple SlowSeparation: the application manifest of ff.exe (ff.manifest) and its icon (ff.ico, drawn by
-   tools/make_ff_icons.py; also the icon of the setup wizard and the installer window). tools/build_game.py compiles it
-   with the runtime objects instead of totk.rc when the executable is ff.exe. */
+/* SteelTemple SlowSeparation: application manifest, icon, and PE version metadata for ff.exe */
+#include <winver.h>
+
 1 24 "ff.manifest"
 1 ICON "ff.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "SteelTemple"
+            VALUE "FileDescription", "SteelTemple SlowSeparation — Fast Fusion PC"
+            VALUE "FileVersion", "0.2.0"
+            VALUE "InternalName", "ff"
+            VALUE "OriginalFilename", "ff.exe"
+            VALUE "ProductName", "SteelTemple SlowSeparation"
+            VALUE "ProductVersion", "0.2.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -180,6 +180,7 @@ __attribute__((noinline, noreturn, cold)) static void dispatch_fail(Cpu *c) {
     char at[64], lr[64];
     uint64_t pc = c->pc;
     if (!g_ready) rt_fatal("rt_dispatch to %#llx before rt_dispatch_init", (unsigned long long)pc);
+    rt_sj_resume(c);
     const char *why = (pc & 3) ? "misaligned address"
                     : module_at(pc) ? "not a function start"
                     : "outside every module, no host function registered";

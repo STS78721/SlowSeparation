@@ -1,15 +1,28 @@
 {
-  "_comment": "Fast Fusion (1.0.0) ExeFS. Hashes only; no game data.",
+  "_comment": "Fast Fusion (v1.0.0 / v0, Launch Release) ExeFS. Hashes only; no game data.",
   "short_name": "ff",
   "display_name": "Fast Fusion",
   "title_id": "040041E0212AE000",
   "display_version": "1.0.0",
+  "port_version": "0.2.0",
   "exefs_sha256": {
-    "main": "6e3db69fc599bb4d36b2b30bbbe8e97566a9d3c6b3ee6ece593501cc6b2d404c",
-    "main.npdm": "a5de425939c21d629408c7ce715fe21ce833be60fd4f6e1d58303ab8f7f9df79",
-    "rtld": "cb1f1e0f304027bb43104c263a31ca30e77e0f27257480748e21f422dce16ba6",
-    "sdk": "5ae9d673c00685712f14595c05307060fcd362d424352c7ed26f2d51a98f9554",
-    "subsdk0": "c3733f0a1d7c5a7a30f79ca0f67fbecb8690e6d832523e71c530c8b71665abe9",
-    "subsdk1": "e9e20a716a20923d38b4182c06427fec766de35d1389f210aa60e2727bda4fb8"
-  }
+    "main": "59bccf61678a9f8f6a41916a0741f8219e0d0b3f9d7749a52ce982ebd734b6ef",
+    "main.npdm": "b60b3f62520aebc8f8f6d041a4aada054c71856d55b8bd75ea0c8b90582e1d9e",
+    "rtld": "3f931dad1fb99ca0009083231ee2be007a26a0794585f789626c2ecdcca6b381",
+    "sdk": "1ee4aa861de101d4d8247c299ab19fb9d862e0b146eff744c6dae0082179c15c",
+    "subsdk0": "3bbc33746689ebf0b8e6e71ca8b9bfa2f6305edf2b072bf8f46922fc32347813",
+    "subsdk1": "a22c932ffa95357803c6dfbbd88fa6a1d11385818ee8f0f4c9ed27447d876cf4"
+  },
+  "wraps": [
+    "f_700011b4fc",
+    "f_700011b514",
+    "f_700011b408",
+    "f_700006b1c0",
+    "f_70000eb8d4",
+    "f_7000102e70",
+    "f_7000102f30",
+    "f_700002c094",
+    "f_70000f99b8",
+    "f_7000119fe8"
+  ]
 }

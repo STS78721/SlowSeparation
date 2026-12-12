@@ -5,6 +5,31 @@ below come from the shared Universal NS2 to PC history this project is built on.
 
 ---
 
+## [0.2.0] - 2026-12-12
+
+### 🦀 100% Pure-Rust Pipeline, Dual `v1.4.0` + `v1.0.0` Support, Vulkan 1.4 Fast-Path & 66× Faster Track Loads
+- **100% Pure-Rust Build & Shader Pipeline (`SteelTemple-RS`):**
+  - Replaced all Python scripts, embedded Python runtime, and `.NET` shader translator with native Rust binaries: `st-recomp.exe` (NUP extraction with automatic `--overlay-update`, SHA-256 verification, RomFS packing, parallel ARM64 lifter — 76,726 functions lifted in **0.63s**, client link in **17.9s**), `FFLauncher.exe` (native Rust egui launcher with SlowSeparation anti-grav speed-rail theme and live Ninja progress bar), native MSVC Setup Wizard (`80.6 MiB`), and Pure-Rust `st-sm86-spirv` (`ns2_xlate.exe`).
+  - Added `gl_FragCoord`-driven unnormalized texture coordinate detection (`OpImageQuerySizeLod` + `TEX_FLAG_NEEDS_SCALE_VALUE`) to `st-sm86-spirv`, fixing the black skybox and distant mountains under the Pure-Rust shader compiler.
+  - Added guest `setjmp`/`longjmp` runtime support (`runtime/sjlj.c`, `runtime/cpu.h`, `runtime/dispatch.c`).
+- **Dual Fast Fusion `v1.4.0` (Pure Update) + `v1.0.0` (Launch Release) Support (closes [#2](https://github.com/STS78721/SlowSeparation/issues/2)):**
+  - Added `tools/data/expected-ff140.json` (Pure Update, Jul 1 2025, 3,355 files) as the primary target and corrected `tools/data/expected-ff100.json` (Base Launch Release, Apr 23 2025, 3,063 files) as an automatic alternate via `alt_expected_jsons`.
+  - Parameterized all 10 Fast Fusion hooks in `runtime/resolution.c` (using weak `__real_f_*` symbols) so one single `libffrt.a` transparently supports both `v1.4.0` and `v1.0.0`.
+- **Eliminated 10–25 Second Track Load Freezes & In-Race FPS Spikes (`runtime/resolution.c`, `runtime/platform/win32.c`, `runtime/platform/linux.c`):**
+  - Replaced per-node `plat_mem_readable()` (`VirtualQuery()` kernel syscall) loops inside `ff_wrap_alloc_tex_mem` and per-character loops inside `ff_read_guest_cstr` with `plat_mem_readable_span()` and a 4-slot committed-region cache, cutting Mercium track load stalls from **25,702 ms → 386 ms (66.6× faster)**, race-start stalls from **9,115 ms → 468 ms (19.5× faster)**, and eliminating periodic 210 ms in-race spikes and audio cutouts for a locked **60.0 FPS**.
+- **Automatic Vulkan 1.4 Fast-Path (`runtime/vk.h`, `runtime/vk_device.c`, `runtime/vk_texture.c`, `runtime/cfg.c`):**
+  - Automatically enables Vulkan 1.4 (`maintenance5`, `maintenance6`, `host_image_copy`, `uint8` indices) on supported drivers with transparent Vulkan 1.3 fallback (`vk14 = 0` / `NS2_VK14=0` toggle).
+  - Strictly guards `VK_IMAGE_USAGE_HOST_TRANSFER_BIT` off render targets/depth/MSAA/GPU-only pools (preserving GPU DCC compression) and keeps host readbacks UMA-only (`host_readback=0` on discrete GPUs).
+- **Universal SSE4.2 (`x86-64-v2`) Runtime Library & CPUID-Gated AVX Preemption (`runtime/kernel.c`, `tools/build_game.py`):**
+  - Compiled shipped `libffrt.a` with `-march=x86-64-v2` and added `kern_ap_stub_sse` (`movaps %xmm0..15`) dispatched via CPUID+XGETBV `kern_cpu_has_avx()` (verified **0** unguarded AVX/AVX2/BMI/FMA instructions across all 110 objects), while client-side `st-recomp build` auto-tunes generated game code for the local CPU.
+- **Native Hor+ Ultrawide, 6 Verified Game Languages & 1-Click Warm-Route Shader Prewarming:**
+  - Confirmed dynamic `ComCamera` aspect calculation (`viewport_w / viewport_h`) for true Hor+ Ultrawide (`2560x1080`, `3440x1440`, `5120x1440`, `1920x1200`).
+  - Clamped `nn::oe::GetDesiredLanguage` (`runtime/ov_system.c`), F1 menu (`runtime/ui/menu.cpp`), and `FFLauncher` to Fast Fusion's 6 verified shipped languages (`en-US`, `ja`, `fr`, `de`, `it`, `es`).
+  - Wired `FFLauncher` **PREWARM SHADERS** to run the 24-second muted scratch-profile warm route (`tools/data/ff_warm_route.txt`) followed by `ff.exe --prepare-shaders` (building all 239 shader variants into the Vulkan driver GPL cache in ~100 ms).
+  - Cleaned all `.github/ISSUE_TEMPLATE/` and PR template links to point to `STS78721/SlowSeparation`.
+
+---
+
 ## [Alpha 0.1.2d] - 2026-11-24
 
 ### 🎮 4-Player Local Split-Screen Multi-Controller Support & P1 Profile Avatar Fix

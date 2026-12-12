@@ -421,9 +421,10 @@ void res_live_snapshot(unsigned win_sz[2], unsigned crop_sz[2], unsigned out_tgt
     }
 }
 
-// ---- Fast Fusion Resolution Scaling Hooks
+// ---- Fast Fusion Resolution Scaling Hooks (supports both v1.4.0 [primary] and v1.0.0 [alternate])
 // Configuration priority: TOTK_RESOLUTION -> TOTK_OUTPUT_RES -> game_profile() (1920x1080 docked, 1280x720 handheld);
 // TOTK_RENDER_SCALE="game" defaults 1:1. TOTK_RES_HOOK=0 bypasses all hooks.
+// v1.4.0 (Jul 1 2025, v262144) targets:
 extern void __real_f_700011ff04(Cpu *c) __attribute__((weak));
 extern void __real_f_700011ff1c(Cpu *c) __attribute__((weak));
 extern void __real_f_700011fde4(Cpu *c) __attribute__((weak));
@@ -434,10 +435,46 @@ extern void __real_f_7000108170(Cpu *c) __attribute__((weak));
 extern void __real_f_700002c764(Cpu *c) __attribute__((weak));
 extern void __real_f_70000fec98(Cpu *c) __attribute__((weak));
 extern void __real_f_700011e8c0(Cpu *c) __attribute__((weak));
+// v1.0.0 (Apr 23 2025, base v0) targets:
+extern void __real_f_700011b4fc(Cpu *c) __attribute__((weak));
+extern void __real_f_700011b514(Cpu *c) __attribute__((weak));
+extern void __real_f_700011b408(Cpu *c) __attribute__((weak));
+extern void __real_f_700006b1c0(Cpu *c) __attribute__((weak));
+extern void __real_f_70000eb8d4(Cpu *c) __attribute__((weak));
+extern void __real_f_7000102e70(Cpu *c) __attribute__((weak));
+extern void __real_f_7000102f30(Cpu *c) __attribute__((weak));
+extern void __real_f_700002c094(Cpu *c) __attribute__((weak));
+extern void __real_f_70000f99b8(Cpu *c) __attribute__((weak));
+extern void __real_f_7000119fe8(Cpu *c) __attribute__((weak));
 
 static int ff_is_game(void) {
-    const RtGameProfile *gp = game_profile();
-    return gp && gp->short_name && !strcmp(gp->short_name, "ff");
+    static int cached = -1;
+    if (cached < 0) {
+        const RtGameProfile *gp = game_profile();
+        cached = (gp && gp->short_name && !strcmp(gp->short_name, "ff")) ? 1 : 0;
+    }
+    return cached;
+}
+
+typedef struct {
+    uint64_t lo[4];
+    uint64_t hi[4];
+    int next;
+} FfSpanCache;
+
+static inline int ff_span_readable(FfSpanCache *sc, uint64_t addr, uint64_t n) {
+    if (!addr || addr + n < addr) return 0;
+    uint64_t end = addr + n;
+    for (int i = 0; i < 4; i++) {
+        if (addr >= sc->lo[i] && end <= sc->hi[i]) return 1;
+    }
+    uint64_t rlo = 0, rhi = 0;
+    if (!plat_mem_readable_span(addr, n, &rlo, &rhi)) return 0;
+    int slot = sc->next & 3;
+    sc->lo[slot] = rlo;
+    sc->hi[slot] = rhi;
+    sc->next = (slot + 1) & 3;
+    return 1;
 }
 
 int res_ff_enabled(void) {
@@ -552,9 +589,9 @@ static inline void ff_call_real(GuestFn real_fn, uint64_t guest_addr, Cpu *c) {
     if (orig) orig(c);
 }
 
-static void ff_wrap_disp_canvas(Cpu *c, GuestFn real_fn, uint64_t guest_addr, const char *slot_name) {
+static void ff_wrap_disp_canvas(Cpu *c, GuestFn real_fn, uint64_t guest_addr, uint64_t disp_cfg_addr, const char *slot_name) {
     if (res_ff_enabled()) {
-        uint64_t disp_cfg = plat_mem_readable(0x700071beb8ull, 8) ? LD64(0x700071beb8ull) : 0;
+        uint64_t disp_cfg = plat_mem_readable(disp_cfg_addr, 8) ? LD64(disp_cfg_addr) : 0;
         if ((disp_cfg && c->x[0] == disp_cfg) || (c->x[1] >= 640u && c->x[2] >= 360u)) {
             uint32_t cw = 0, ch = 0;
             ff_get_target_resolutions(&cw, &ch, NULL, NULL);
@@ -567,14 +604,16 @@ static void ff_wrap_disp_canvas(Cpu *c, GuestFn real_fn, uint64_t guest_addr, co
     ff_call_real(real_fn, guest_addr, c);
 }
 
-void __wrap_f_700011ff04(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011ff04, 0x700011ff04ull, "docked"); }
-void __wrap_f_700011ff1c(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011ff1c, 0x700011ff1cull, "handheld"); }
+void __wrap_f_700011ff04(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011ff04, 0x700011ff04ull, 0x700071beb8ull, "docked"); }
+void __wrap_f_700011ff1c(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011ff1c, 0x700011ff1cull, 0x700071beb8ull, "handheld"); }
+void __wrap_f_700011b4fc(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011b4fc, 0x700011b4fcull, 0x700070beb8ull, "docked"); }
+void __wrap_f_700011b514(Cpu *c) { ff_wrap_disp_canvas(c, __real_f_700011b514, 0x700011b514ull, 0x700070beb8ull, "handheld"); }
 
-void __wrap_f_700011fde4(Cpu *c) {
-    if (res_ff_enabled() && c->x[0] && plat_mem_readable(c->x[0] + 0x70a0ull, 4)) {
-        uint32_t tier = LD32(c->x[0] + 0x70a0ull);
+static void ff_wrap_display_tier(Cpu *c, GuestFn real_fn, uint64_t guest_addr, uint64_t tier_off) {
+    if (res_ff_enabled() && c->x[0] && plat_mem_readable(c->x[0] + tier_off, 4)) {
+        uint32_t tier = LD32(c->x[0] + tier_off);
         if (tier < 3u) {
-            ST32(c->x[0] + 0x70a0ull, 3u);
+            ST32(c->x[0] + tier_off, 3u);
             static int logged = 0;
             if (!logged) {
                 logged = 1;
@@ -582,10 +621,13 @@ void __wrap_f_700011fde4(Cpu *c) {
             }
         }
     }
-    ff_call_real(__real_f_700011fde4, 0x700011fde4ull, c);
+    ff_call_real(real_fn, guest_addr, c);
 }
 
-void __wrap_f_700006ec74(Cpu *c) {
+void __wrap_f_700011fde4(Cpu *c) { ff_wrap_display_tier(c, __real_f_700011fde4, 0x700011fde4ull, 0x70a0ull); }
+void __wrap_f_700011b408(Cpu *c) { ff_wrap_display_tier(c, __real_f_700011b408, 0x700011b408ull, 0xa2f0ull); }
+
+static void ff_wrap_com_camera(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
     uint64_t cam = c->x[0];
     if (res_ff_enabled() && cam && plat_mem_readable(cam + 0x94ull, 8)) {
         uint32_t bx = LD32(cam + 0x94ull), by = LD32(cam + 0x98ull);
@@ -602,10 +644,13 @@ void __wrap_f_700006ec74(Cpu *c) {
             }
         }
     }
-    ff_call_real(__real_f_700006ec74, 0x700006ec74ull, c);
+    ff_call_real(real_fn, guest_addr, c);
 }
 
-void __wrap_f_70000f0960(Cpu *c) {
+void __wrap_f_700006ec74(Cpu *c) { ff_wrap_com_camera(c, __real_f_700006ec74, 0x700006ec74ull); }
+void __wrap_f_700006b1c0(Cpu *c) { ff_wrap_com_camera(c, __real_f_700006b1c0, 0x700006b1c0ull); }
+
+static void ff_wrap_gpu_percent(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
     if (res_ff_enabled()) {
         static int logged = 0;
         if (!logged) {
@@ -615,15 +660,19 @@ void __wrap_f_70000f0960(Cpu *c) {
         ret_s(c, 3.0f);
         return;
     }
-    ff_call_real(__real_f_70000f0960, 0x70000f0960ull, c);
+    ff_call_real(real_fn, guest_addr, c);
 }
+
+void __wrap_f_70000f0960(Cpu *c) { ff_wrap_gpu_percent(c, __real_f_70000f0960, 0x70000f0960ull); }
+void __wrap_f_70000eb8d4(Cpu *c) { ff_wrap_gpu_percent(c, __real_f_70000eb8d4, 0x70000eb8d4ull); }
 
 static void ff_read_guest_cstr(uint64_t ptr, char *out, size_t cap) {
     out[0] = 0;
     if (!ptr || cap < 2) return;
+    FfSpanCache sc = {0};
     size_t i = 0;
     for (; i + 1 < cap; i++) {
-        if (!plat_mem_readable(ptr + i, 1)) break;
+        if (!ff_span_readable(&sc, ptr + i, 1)) break;
         char ch = (char)LD8(ptr + i);
         if (!ch) break;
         out[i] = (ch >= 0x20 && ch < 0x7f) ? ch : '?';
@@ -682,11 +731,11 @@ static void ff_maybe_lift_buffer(uint64_t desc, uint32_t name_off, const char *k
     if (!desc || !plat_mem_readable(desc, name_off + 8u)) return;
     uint32_t w = LD32(desc);
     uint32_t h = LD32(desc + 4u);
+    int is_16_9 = (w >= 1280u && w <= 7680u && h >= 720u && (uint64_t)w * 9u == (uint64_t)h * 16u);
+    if (!is_16_9) return;
     uint64_t name_ptr = LD64(desc + name_off);
     char name[64];
     ff_read_guest_cstr(name_ptr, name, sizeof name);
-    int is_16_9 = (w >= 1280u && w <= 7680u && h >= 720u && (uint64_t)w * 9u == (uint64_t)h * 16u);
-    if (!is_16_9) return;
     if (!name[0]) {
         ff_log_buffer_once(kind, "<unnamed>", w, h, w, h, "aux/skip");
         return;
@@ -724,15 +773,26 @@ void __wrap_f_70001080b0(Cpu *c) {
     else ff_log_raw_buffer(c->x[0], 0x40u, "Color");
     ff_call_real(__real_f_70001080b0, 0x70001080b0ull, c);
 }
+void __wrap_f_7000102e70(Cpu *c) {
+    if (res_ff_enabled()) ff_maybe_lift_buffer(c->x[0], 0x40u, "Color");
+    else ff_log_raw_buffer(c->x[0], 0x40u, "Color");
+    ff_call_real(__real_f_7000102e70, 0x7000102e70ull, c);
+}
 
 void __wrap_f_7000108170(Cpu *c) {
     if (res_ff_enabled()) ff_maybe_lift_buffer(c->x[0], 0x20u, "Depth");
     else ff_log_raw_buffer(c->x[0], 0x20u, "Depth");
     ff_call_real(__real_f_7000108170, 0x7000108170ull, c);
 }
+void __wrap_f_7000102f30(Cpu *c) {
+    if (res_ff_enabled()) ff_maybe_lift_buffer(c->x[0], 0x20u, "Depth");
+    else ff_log_raw_buffer(c->x[0], 0x20u, "Depth");
+    ff_call_real(__real_f_7000102f30, 0x7000102f30ull, c);
+}
 
-void __wrap_f_700002c764(Cpu *c) {
-    if (c->x[2] && plat_mem_readable(c->x[2] + 0x2bcull, 12u)) {
+static void ff_wrap_c3dfx_dlss(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
+    FfSpanCache sc = {0};
+    if (c->x[2] && ff_span_readable(&sc, c->x[2] + 0x2bcull, 12u)) {
         float old_scale = 0.0f, old_w = 0.0f, old_h = 0.0f;
         uint32_t bs = LD32(c->x[2] + 0x2bcull);
         uint32_t bw = LD32(c->x[2] + 0x2c0ull);
@@ -746,9 +806,9 @@ void __wrap_f_700002c764(Cpu *c) {
             uint32_t out_w = cw, out_h = ch;
             int is_ortho_preview = 0;
             char cb_name[64] = {0};
-            if (c->x[3] && plat_mem_readable(c->x[3], 8u)) {
+            if (c->x[3] && ff_span_readable(&sc, c->x[3], 8u)) {
                 uint64_t cb = LD64(c->x[3]);
-                if (cb && plat_mem_readable(cb + 0x88ull, 0x48u)) {
+                if (cb && ff_span_readable(&sc, cb + 0x88ull, 0x48u)) {
                     uint32_t fb_w = LD32(cb + 0x88ull);
                     uint32_t fb_h = LD32(cb + 0x8cull);
                     ff_read_guest_cstr(LD64(cb + 0xc8ull), cb_name, sizeof cb_name);
@@ -790,8 +850,11 @@ void __wrap_f_700002c764(Cpu *c) {
             }
         }
     }
-    ff_call_real(__real_f_700002c764, 0x700002c764ull, c);
+    ff_call_real(real_fn, guest_addr, c);
 }
+
+void __wrap_f_700002c764(Cpu *c) { ff_wrap_c3dfx_dlss(c, __real_f_700002c764, 0x700002c764ull); }
+void __wrap_f_700002c094(Cpu *c) { ff_wrap_c3dfx_dlss(c, __real_f_700002c094, 0x700002c094ull); }
 
 static uint64_t ff_guest_call3(Cpu *c, uint64_t fn_addr, uint64_t a0, uint64_t a1, uint64_t a2) {
     uint64_t saved_x[19];
@@ -838,11 +901,12 @@ static uint64_t ff_video_buffers_target_bytes(void) {
 // or fragmenting 1792 MiB. Resize the pool proportionally above 1080p (backing storage is GPU-only
 // CPU_NO_ACCESS|COMPRESSIBLE and stays lazily unimported on Vulkan, so physical RAM/VRAM only
 // reflect live VMA images).
-void __wrap_f_70000fec98(Cpu *c) {
-    if (ff_is_game() && c->x[30] == 0x700011d940ull && c->x[2] == 0x70000000ull && c->x[1] != 0) {
+static void ff_wrap_freelist_init(Cpu *c, GuestFn real_fn, uint64_t guest_addr,
+                                  uint64_t vb_init_lr, uint64_t g_eng_ptr_addr) {
+    if (ff_is_game() && c->x[30] == vb_init_lr && c->x[2] == 0x70000000ull && c->x[1] != 0) {
         uint64_t want = ff_video_buffers_target_bytes();
-        if (want != 0x70000000ull && plat_mem_readable(0x70006ab310ull, 8)) {
-            uint64_t g_ptr = LD64(0x70006ab310ull);
+        if (want != 0x70000000ull && plat_mem_readable(g_eng_ptr_addr, 8)) {
+            uint64_t g_ptr = LD64(g_eng_ptr_addr);
             uint64_t eng = (g_ptr && plat_mem_readable(g_ptr, 8)) ? LD64(g_ptr) : 0;
             uint64_t vt = (eng && plat_mem_readable(eng, 8)) ? LD64(eng) : 0;
             uint64_t get_heap = (vt && plat_mem_readable(vt + 0xe0ull, 8)) ? LD64(vt + 0xe0ull) : 0;
@@ -877,45 +941,61 @@ void __wrap_f_70000fec98(Cpu *c) {
             }
         }
     }
-    ff_call_real(__real_f_70000fec98, 0x70000fec98ull, c);
+    ff_call_real(real_fn, guest_addr, c);
 }
 
-// Guard AllocTextureMemory (f_700011e8c0) against NULL dereference if video:buffers ever fills or
-// fragments despite resizing: check the free list under the pool's mutex, and if no free block fits,
-// temporarily clear NVN_TEXTURE_FLAGS_COMPRESSIBLE so f_700011e8c0 routes the allocation into the
-// unlimited growing 'video' multi-pool (nvnMgr+0x130), then restore COMPRESSIBLE before returning
-// so nvnTextureInitialize keeps the render target GPU-only (non-mirrored) in Vulkan.
-void __wrap_f_700011e8c0(Cpu *c) {
+void __wrap_f_70000fec98(Cpu *c) {
+    ff_wrap_freelist_init(c, __real_f_70000fec98, 0x70000fec98ull, 0x700011d940ull, 0x70006ab310ull);
+}
+void __wrap_f_70000f99b8(Cpu *c) {
+    ff_wrap_freelist_init(c, __real_f_70000f99b8, 0x70000f99b8ull, 0x7000118d3cull, 0x70006a3648ull);
+}
+
+// Guard AllocTextureMemory against NULL dereference if video:buffers ever fills or fragments despite
+// resizing: check the free list under the pool's mutex, and if no free block fits, temporarily clear
+// NVN_TEXTURE_FLAGS_COMPRESSIBLE so AllocTextureMemory routes the allocation into the unlimited
+// growing 'video' multi-pool, then restore COMPRESSIBLE before returning so nvnTextureInitialize
+// keeps the render target GPU-only (non-mirrored) in Vulkan.
+static void ff_wrap_alloc_tex_mem(Cpu *c, GuestFn real_fn, uint64_t guest_addr,
+                                  uint64_t g_fast_inline_addr, uint64_t vb_off,
+                                  uint64_t vb_lock_addr, uint64_t vb_unlock_addr) {
     if (!ff_is_game()) {
-        ff_call_real(__real_f_700011e8c0, 0x700011e8c0ull, c);
+        ff_call_real(real_fn, guest_addr, c);
         return;
     }
     uint64_t nvn_mgr = c->x[0];
     uint64_t tb_addr = c->x[1];
+    FfSpanCache sc = {0};
     int fast_inline = 0;
-    if (plat_mem_readable(0x70006aba48ull, 8)) {
-        uint64_t fp = LD64(0x70006aba48ull);
-        if (fp && plat_mem_readable(fp, 4)) fast_inline = LD32(fp) != 0;
+    if (ff_span_readable(&sc, g_fast_inline_addr, 8)) {
+        uint64_t fp = LD64(g_fast_inline_addr);
+        if (fp && ff_span_readable(&sc, fp, 4)) fast_inline = LD32(fp) != 0;
     }
     if (!fast_inline && nvn_mgr && tb_addr &&
-        plat_mem_readable(tb_addr, sizeof(tex_builder_t)) &&
-        plat_mem_readable(nvn_mgr + 0x220ull, 0x180u)) {
+        ff_span_readable(&sc, tb_addr, sizeof(tex_builder_t)) &&
+        ff_span_readable(&sc, nvn_mgr + vb_off, 0x180u)) {
         tex_builder_t *tb = (tex_builder_t *)(uintptr_t)tb_addr;
         int orig_flags = tb->d.flags;
-        int wants_vb = (orig_flags & 0x8) && !(orig_flags & 0x2) && !(orig_flags & 0x40);
+        int wants_vb = (orig_flags & 0x8) && !(orig_flags & 0x2) && !(orig_flags & 0x4) && !(orig_flags & 0x40);
         if (wants_vb) {
             nvn_texlayout L;
             nvn_tex_layout(&tb->d, &L);
             uint64_t req_size = L.size ? L.size : 4ull;
             uint32_t req_align = L.align > 1u ? L.align : 1u;
-            uint64_t vb = nvn_mgr + 0x220ull;
+            uint64_t vb = nvn_mgr + vb_off;
 
             static PlatMutex g_ff_vb_guard = PLAT_MUTEX_INIT;
-            plat_mutex_lock(&g_ff_vb_guard);
+            static int g_locks_checked = 0;
+            static int g_have_locks = 0;
+            if (!g_locks_checked) {
+                g_have_locks = rt_dispatch_lookup(vb_lock_addr) != NULL &&
+                               rt_dispatch_lookup(vb_unlock_addr) != NULL;
+                g_locks_checked = 1;
+            }
+            int have_locks = g_have_locks;
 
-            int have_locks = rt_dispatch_lookup(0x70000fe494ull) != NULL &&
-                             rt_dispatch_lookup(0x70000fe4a8ull) != NULL;
-            if (have_locks) ff_guest_call3(c, 0x70000fe494ull, vb, 0, 0);
+            plat_mutex_lock(&g_ff_vb_guard);
+            if (have_locks) ff_guest_call3(c, vb_lock_addr, vb, 0, 0);
 
             uint64_t pool_base = LD64(vb + 0xb0ull);
             uint64_t used = LD64(vb + 0x88ull);
@@ -923,23 +1003,27 @@ void __wrap_f_700011e8c0(Cpu *c) {
             uint64_t cur = LD64(vb + 0x178ull);
             uint64_t max_free = 0;
             int fits = 0;
-            for (int i = 0; cur && i < 65536 && plat_mem_readable(cur, 0x28u); i++) {
-                uint32_t fl = LD32(cur + 0x20ull);
-                if (!((fl >> 31) & 1u)) {
-                    uint64_t start = LD64(cur + 0x0ull);
-                    uint64_t sz = LD64(cur + 0x18ull);
-                    if (sz > max_free) max_free = sz;
-                    uint64_t rem = (start - pool_base) % req_align;
-                    uint64_t pad = rem ? (req_align - rem) : 0ull;
-                    if (sz >= req_size && sz - req_size >= pad) {
-                        fits = 1;
-                        break;
+            // Only walk free-list when total remaining capacity could possibly satisfy req_size.
+            // Span-cached readability avoids per-node VirtualQuery kernel syscalls (previously 24s+ stalls!).
+            if (total < used || (total - used) >= req_size) {
+                for (int i = 0; cur && i < 65536 && ff_span_readable(&sc, cur, 0x28u); i++) {
+                    uint32_t fl = LD32(cur + 0x20ull);
+                    if (!((fl >> 31) & 1u)) {
+                        uint64_t start = LD64(cur + 0x0ull);
+                        uint64_t sz = LD64(cur + 0x18ull);
+                        if (sz > max_free) max_free = sz;
+                        uint64_t rem = (start - pool_base) % req_align;
+                        uint64_t pad = rem ? (req_align - rem) : 0ull;
+                        if (sz >= req_size && sz - req_size >= pad) {
+                            fits = 1;
+                            break;
+                        }
                     }
+                    cur = LD64(cur + 0x8ull);
                 }
-                cur = LD64(cur + 0x8ull);
             }
 
-            if (have_locks) ff_guest_call3(c, 0x70000fe4a8ull, vb, 0, 0);
+            if (have_locks) ff_guest_call3(c, vb_unlock_addr, vb, 0, 0);
 
             if (!fits) {
                 static uint32_t n_spills = 0;
@@ -951,15 +1035,24 @@ void __wrap_f_700011e8c0(Cpu *c) {
                            tb->d.width, tb->d.height, tb->d.format, sc);
                 }
                 tb->d.flags = orig_flags & ~NVN_TEXTURE_FLAGS_COMPRESSIBLE;
-                ff_call_real(__real_f_700011e8c0, 0x700011e8c0ull, c);
+                ff_call_real(real_fn, guest_addr, c);
                 tb->d.flags = orig_flags;
             } else {
-                ff_call_real(__real_f_700011e8c0, 0x700011e8c0ull, c);
+                ff_call_real(real_fn, guest_addr, c);
             }
 
             plat_mutex_unlock(&g_ff_vb_guard);
             return;
         }
     }
-    ff_call_real(__real_f_700011e8c0, 0x700011e8c0ull, c);
+    ff_call_real(real_fn, guest_addr, c);
+}
+
+void __wrap_f_700011e8c0(Cpu *c) {
+    ff_wrap_alloc_tex_mem(c, __real_f_700011e8c0, 0x700011e8c0ull,
+                          0x70006aba48ull, 0x220ull, 0x70000fe494ull, 0x70000fe4a8ull);
+}
+void __wrap_f_7000119fe8(Cpu *c) {
+    ff_wrap_alloc_tex_mem(c, __real_f_7000119fe8, 0x7000119fe8ull,
+                          0x70006a3d58ull, 0x200ull, 0x70000f91b4ull, 0x70000f91c8ull);
 }

@@ -135,6 +135,7 @@ static const CfgMeta metas[] = {
     {"RESOLUTION", "original", "original|720|900|1080|1440|2160", RESTART},
     {"ANISO", "16", "game|2|4|8|16", RESTART},
     {"MENU_THEME", "fusion", "fusion|light|dark", LIVE},
+    {"VK14", "1", "0|1", RESTART},
     {"VK_NOOPT", "0", "0|1", RESTART},
     {"UPSCALER", "smrs", "smrs|fsr|bilinear|off", LIVE}, {"SHARPNESS", "80", "0..100", LIVE},
     {"UPSCALER_PRESET", "quality", "native|ultra_quality|quality|balanced|performance|ultra_performance", LIVE},

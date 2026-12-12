@@ -982,6 +982,14 @@ int plat_mem_read(uint64_t addr, void *out, size_t n) {
     return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)n;
 }
 
+int plat_mem_readable_span(uint64_t addr, uint64_t n, uint64_t *span_lo, uint64_t *span_hi) {
+    if (!plat_mem_readable(addr, n)) return 0;
+    uint64_t end = addr + (n ? n : 1);
+    if (span_lo) *span_lo = addr & ~4095ull;
+    if (span_hi) *span_hi = (end + 4095ull) & ~4095ull;
+    return 1;
+}
+
 int plat_mem_readable(uint64_t addr, uint64_t n) {
     uint8_t b;
     uint64_t end = addr + (n ? n : 1);

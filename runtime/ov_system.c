@@ -88,30 +88,60 @@ static const char *switch_language(const char *tag) {
 // The game's language as a Switch language code (TOTK_LANG, else TOTK_LOCALE, else the Windows user locale). TotK
 // accepts "zh-Hans" and "zh-Hant" for Chinese and falls back to Japanese for "zh-CN" and "zh-TW", so those two
 // spellings, which older totk.ini files and menus wrote, are mapped to them.
+static const char *clamp_game_language(const char *code) {
+    const RtGameProfile *gp = game_profile();
+    if (gp && gp->short_name && !strcmp(gp->short_name, "ff")) {
+        // Fast Fusion (localize/localize.loc) ships 6 languages: en-US, de, fr, es, it, ja.
+        if (!strcmp(code, "en-GB")) return "en-US";
+        if (!strcmp(code, "fr-CA")) return "fr";
+        if (!strcmp(code, "es-419")) return "es";
+        if (!strcmp(code, "en-US") || !strcmp(code, "de") || !strcmp(code, "fr") ||
+            !strcmp(code, "es") || !strcmp(code, "it") || !strcmp(code, "ja"))
+            return code;
+        return "en-US";
+    }
+    return code;
+}
+
 const char *ov_language(void) {
     static const char *const codes[] = {"ja", "en-US", "fr", "de", "it", "es", "ko", "nl", "pt", "ru",
                                         "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR"};
     const char *code = cfg_get("TOTK_LANG");   // no fixed default: TOTK_LOCALE or the Windows user locale decides when unset
+    const char *resolved = "en-US";
     if (code && *code) {
-        if (!strcmp(code, "zh-CN")) return "zh-Hans";
-        if (!strcmp(code, "zh-TW")) return "zh-Hant";
-        for (size_t i = 0; i < sizeof codes / sizeof *codes; i++)
-            if (!strcmp(code, codes[i])) return codes[i];
-        const char *norm = switch_language(code);
-        if (norm && *norm) {
-            rt_log("oe: language '%s' mapped to Switch code '%s'", code, norm);
-            return norm;
+        if (!strcmp(code, "zh-CN")) resolved = "zh-Hans";
+        else if (!strcmp(code, "zh-TW")) resolved = "zh-Hant";
+        else {
+            int matched = 0;
+            for (size_t i = 0; i < sizeof codes / sizeof *codes; i++)
+                if (!strcmp(code, codes[i])) { resolved = codes[i]; matched = 1; break; }
+            if (!matched) {
+                const char *norm = switch_language(code);
+                if (norm && *norm) {
+                    rt_log("oe: language '%s' mapped to Switch code '%s'", code, norm);
+                    resolved = norm;
+                } else {
+                    rt_log("oe: warning: language '%s' not recognized, defaulting to en-US", code);
+                    resolved = "en-US";
+                }
+            }
         }
-        rt_log("oe: warning: language '%s' not recognized, defaulting to en-US", code);
-        return "en-US";
+    } else {
+        const char *tag = cfg_get("TOTK_LOCALE");
+        char sys[85] = "en-US";
+        if (!tag || !*tag) {
+            if (*plat_user_locale()) snprintf(sys, sizeof sys, "%s", plat_user_locale());
+            tag = sys;
+        }
+        resolved = switch_language(tag);
     }
-    const char *tag = cfg_get("TOTK_LOCALE");
-    char sys[85] = "en-US";
-    if (!tag || !*tag) {
-        if (*plat_user_locale()) snprintf(sys, sizeof sys, "%s", plat_user_locale());
-        tag = sys;
+    resolved = clamp_game_language(resolved);
+    static int logged = 0;
+    if (!logged) {
+        logged = 1;
+        rt_log("oe: desired language '%s'", resolved);
     }
-    return switch_language(tag);
+    return resolved;
 }
 
 // LanguageCode GetDesiredLanguage(): char[8] in x0

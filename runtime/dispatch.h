@@ -39,6 +39,7 @@ GuestFn rt_dispatch_lookup(uint64_t pc);
 
 // "0x7000001234 (main+0x1234)" for a guest address inside a module, else the bare address. Returns buf.
 const char *rt_guest_name(uint64_t pc, char *buf, int size);
+void rt_sj_resume(Cpu *c);
 
 typedef struct RtDispatchStats {
     uint64_t lo, hi;          // guest range the table covers
