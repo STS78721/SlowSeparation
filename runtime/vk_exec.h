@@ -195,3 +195,6 @@ void vk_exec_op_xfer(VkExec *ex, uint32_t op, const void *payload);
 // when counting and none is active), and the open pass about to end (ends the active query).
 void vk_exec_oq_draw(VkExec *ex);
 void vk_exec_oq_pass_end(VkExec *ex);
+// Tracks the last depth-clear polarity per VkImage so DLSS/FSR/XeSS auto-detect reverse-Z (clear < 0.5) vs standard-Z.
+void vk_exec_note_depth_clear(VkImage img, float depth);
+int vk_exec_depth_is_inverted(VkImage img);

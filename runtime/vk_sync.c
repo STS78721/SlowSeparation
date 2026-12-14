@@ -20,6 +20,9 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "vk.h"
+#include "vk_dlss.h"
+#include "vk_fsr_fg.h"
+#include "vk_xefg.h"
 #include "platform/platform.h"
 
 #define WEAK __attribute__((weak))
@@ -501,13 +504,24 @@ uint64_t vk_sync_submit_record(VkSyncRecordFn record, void *context, uint64_t su
                                         {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->cb}};
     VkSemaphoreSubmitInfo sig = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = c->timeline,
                                  .value = fence, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    uint64_t rpid = vk_reflex_current_present_id();
+    VkLatencySubmissionPresentIdNV lsid = {
+        .sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV,
+        .pNext = NULL,
+        .presentID = rpid
+    };
+    int attach_nv_pid = c->has_nv_reflex && !vk_dlssg_reflex() && !vk_fsr_fg_active() && !vk_xefg_active() && rpid;
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+                        .pNext = attach_nv_pid ? &lsid : NULL,
                         .commandBufferInfoCount = (pro ? 1u : 0u) + (recorded ? 1u : 0u),
                         .pCommandBufferInfos = pro ? cbi : cbi + 1, .signalSemaphoreInfoCount = 1,
                         .pSignalSemaphoreInfos = &sig};
+    int emit_markers = recorded && rpid && (c->has_nv_reflex || vk_dlssg_reflex() || vk_xell_active());
+    if (emit_markers) vk_reflex_marker_id(2, rpid);   // RENDERSUBMIT_START
     vk_queue_lock();
     VkResult r = vkQueueSubmit2(c->gfx_queue, 1, &si, VK_NULL_HANDLE);
     vk_queue_unlock();
+    if (emit_markers) vk_reflex_marker_id(3, rpid);   // RENDERSUBMIT_END
     if (r != VK_SUCCESS) {
         vk_device_fault_report(r);
         rt_fatal("vk: vkQueueSubmit2 of value %llu failed (%d)", (unsigned long long)fence, (int)r);

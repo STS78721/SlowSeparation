@@ -1462,10 +1462,19 @@ static void mirror_mode(int discrete) {
     int mode = discrete ? 1 : 0;   // 0 import, 1 mirror, 2 verify
     const char *why = discrete ? "auto, discrete gpu" : "auto, uma";
     if (strcmp(e, "auto")) {
-        if (!strcmp(e, "import")) mode = 0, why = "TOTK_MEMORY=import";
-        else if (!strcmp(e, "mirror")) mode = 1, why = "TOTK_MEMORY=mirror";
-        else if (!strcmp(e, "verify")) mode = 2, why = "TOTK_MEMORY=verify";
-        else rt_log("mem: TOTK_MEMORY=%s is not import, mirror, verify or auto: auto", e);
+        if (!strcmp(e, "import")) {
+            if (discrete && !cfg_from_env("TOTK_MEMORY")) {
+                rt_log("mem: migrating legacy memory=import -> auto (mirror) on discrete GPU to prevent PCIe VRAM stalls");
+                cfg_set("TOTK_MEMORY", "auto");
+                cfg_save();
+                mode = 1, why = "auto, discrete gpu (migrated from import)";
+            } else {
+                mode = 0, why = "NS2_MEMORY=import";
+            }
+        }
+        else if (!strcmp(e, "mirror")) mode = 1, why = "NS2_MEMORY=mirror";
+        else if (!strcmp(e, "verify")) mode = 2, why = "NS2_MEMORY=verify";
+        else rt_log("mem: NS2_MEMORY=%s is not import, mirror, verify or auto: auto", e);
     }
     vk_mirror_on = mode > 0;
     mirror_verify = mode == 2;

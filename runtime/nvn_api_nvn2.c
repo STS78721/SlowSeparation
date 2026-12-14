@@ -223,7 +223,7 @@ typedef struct {
     uint64_t size;
     uint32_t tex_ids[32];
 } dlss_builder_t;
-typedef struct { const void *key; uint32_t out_w, out_h; } dlss_net_t;
+typedef struct { const void *key; uint32_t out_w, out_h, flags; } dlss_net_t;
 typedef struct {
     const void *key;
     dlss_texref_t in_color, out_color, motion_vecs, depth, exposure, bias_mask;
@@ -304,11 +304,18 @@ NVN_API(nvnDlssNetworkBuilderSetOutputResolution) {
     uint32_t in_w = (uint32_t)arg_x(c, 1);
     uint32_t in_h = (uint32_t)arg_x(c, 2);
     uint32_t out_w = in_w, out_h = in_h;
-    if (res_ff_enabled() && (!out_w || !out_h)) {
+    if (res_ff_enabled()) {
         uint32_t cw = 0, ch = 0;
         ff_get_target_resolutions(&cw, &ch, NULL, NULL);
-        if (!out_w && cw > 0) out_w = cw;
-        if (!out_h && ch > 0) out_h = ch;
+        if ((!out_w || !out_h) && cw > 0 && ch > 0) {
+            if (!out_w) out_w = cw;
+            if (!out_h) out_h = ch;
+        } else if (cw > 0 && ch > 0 &&
+                   ((out_w + 2u >= cw && cw + 2u >= out_w) && (out_h + 2u >= ch && ch + 2u >= out_h))) {
+            // Snap float-rounded output dimensions (e.g. 3839x2159 from in_w * scale) to exact canvas size.
+            out_w = cw;
+            out_h = ch;
+        }
     }
     if (b) {
         b->out_w = out_w;
@@ -391,7 +398,10 @@ NVN_API(nvnDlssNetworkBuilderGetMaxEvaluationEntries) {
 NVN_API(nvnDlssNetworkInitialize) {
     dlss_net_t *n = dlss_net_of(arg_p(c, 0), 1);
     dlss_builder_t *b = dlss_builder_of(arg_p(c, 1), 0);
-    if (n && b) { n->out_w = b->out_w; n->out_h = b->out_h; }
+    if (n && b) { n->out_w = b->out_w; n->out_h = b->out_h; n->flags = b->flags; }
+    rt_log("dlss: NetworkInitialize net=%p out=%ux%u method=%u preset=%u flags=%#x",
+           arg_p(c, 0), n ? n->out_w : 0, n ? n->out_h : 0,
+           b ? b->method : 0, b ? b->preset : 0, b ? b->flags : 0);
     ret_x(c, 1);
 }
 NVN_API(nvnDlssNetworkFinalize) { dlss_net_of(arg_p(c, 0), -1); }
@@ -474,17 +484,24 @@ NVN_API(nvnCommandBufferEvaluateDlss) {
         if (!out_w) out_w = (uint32_t)t->d.width;
         if (!out_h) out_h = (uint32_t)t->d.height;
     }
-    static int logged = 0;
-    if (!logged) {
-        logged = 1;
-        rt_log("dlss: EvaluateDlss in=(%d,%d %ux%u) out=(%d,%d %ux%u)",
+    static uint32_t last_iw, last_ih, last_ow, last_oh;
+    if (in_w != last_iw || in_h != last_ih || out_w != last_ow || out_h != last_oh) {
+        last_iw = in_w; last_ih = in_h; last_ow = out_w; last_oh = out_h;
+        rt_log("dlss: EvaluateDlss in=(%d,%d %ux%u) out=(%d,%d %ux%u) depth=%p mv=%p exp=%p bias=%p flags=%#x jit=(%.4f,%.4f) mvs=(%.3f,%.3f) pre=%.3f rst=%u",
                (int)p->in_color_x, (int)p->in_color_y, in_w, in_h,
-               (int)p->out_x, (int)p->out_y, out_w, out_h);
+               (int)p->out_x, (int)p->out_y, out_w, out_h,
+               p->depth.tex, p->motion_vecs.tex, p->exposure.tex, p->bias_mask.tex,
+               n ? n->flags : 0u, p->jitter_x, p->jitter_y, p->mv_scale_x, p->mv_scale_y,
+               p->pre_exposure, (unsigned)p->history_reset);
     }
-    nvn_cmd_copy_tex_blit(cmd, p->in_color.tex, p->in_color.view,
-                          (int)p->in_color_x, (int)p->in_color_y, (int)in_w, (int)in_h,
-                          p->out_color.tex, p->out_color.view,
-                          (int)p->out_x, (int)p->out_y, (int)out_w, (int)out_h);
+    nvn_cmd_eval_dlss(cmd, p->in_color.tex, p->in_color.view,
+                      p->out_color.tex, p->out_color.view,
+                      p->depth.tex, p->motion_vecs.tex,
+                      p->exposure.tex, p->bias_mask.tex,
+                      p->in_color_x, p->in_color_y, in_w, in_h,
+                      p->out_x, p->out_y, out_w, out_h,
+                      n ? n->flags : 0u, p->jitter_x, p->jitter_y,
+                      p->mv_scale_x, p->mv_scale_y, p->pre_exposure, p->history_reset);
 }
 NVN2_NOT_RECORDED(nvnCommandBufferInsertDebugMarkerCompute)
 NVN2_NOT_RECORDED(nvnCommandBufferInsertDebugMarkerGraphics)

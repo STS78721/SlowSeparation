@@ -406,11 +406,14 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
                    (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
     if (fb_usage) ci.usage = usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
     int host_copy = 0;
-    // Vulkan 1.4 hostImageCopy: only on non-render-target, non-depth, non-pool-aliased mirrored textures
-    // so GPU DCC compression on render targets stays 100% intact.
+    // Vulkan 1.4 hostImageCopy: strictly on small non-render-target, non-depth, non-MSAA, non-storage,
+    // non-block-view, non-GPU-ASTC mirrored textures so GPU DCC compression and VRAM placement stay intact.
     if (c->has_host_image_copy && !ds && samples == 1 && !block_views && tex_mirrored(t) &&
-        !nvn_gpu_only(k->addr) &&
-        !(usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
+        !nvn_gpu_only(k->addr) && !(f.astc_bw && vk_astc_gpu()) && L.size <= (4ull << 20) &&
+        !(usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                   VK_IMAGE_USAGE_STORAGE_BIT)) &&
+        !(d->flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_COMPRESSIBLE |
+                      NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) {
         VkFormatProperties3 fp3 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
         VkFormatProperties2 fp2 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &fp3};
         vkGetPhysicalDeviceFormatProperties2(c->phys, ci.format, &fp2);
@@ -658,6 +661,13 @@ static int evict_vram_oom(int include_gpu_owned) {
         vk_mem_collect();
     }
     return dropped;
+}
+
+int vk_texture_evict_oom_locked(void) {
+    int n = evict_vram_oom(0);
+    if (!n) n += evict_vram_oom(1);
+    vk_mem_collect();
+    return n;
 }
 
 // ---------------------------------------------------------------- uploads
@@ -1307,6 +1317,11 @@ void vk_texture_gpu_written(const tex_t *t) {
         }
     }
     unlock();
+}
+
+void vk_texture_gpu_written_level(const tex_t *t, uint32_t level) {
+    (void)level;
+    vk_texture_gpu_written(t);
 }
 
 void vk_texture_release(const tex_t *t) {

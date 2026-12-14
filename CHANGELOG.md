@@ -5,6 +5,41 @@ below come from the shared Universal NS2 to PC history this project is built on.
 
 ---
 
+## [0.3.0] - 2026-12-14
+
+### 🚀 Tier 1 Native NVN2 Hybrid Frame Generation & All-Vendor Graphics Stack + OLED VRR Guards + Linux/Steam Deck AppImage
+- **Native NVN2 `EvaluateDlss` Tier 1 Hybrid Bus (`runtime/nvn_api_nvn2.c`, `nvn_api_cmd.c`, `nvn_probe.c`, `vk_exec.c`, `vk_exec_xfer.c`, `resolution.c`):**
+  - Routed Fast Fusion's native NVN2 `EvaluateDlss` calls (deterministic engine depth + motion vectors + preset-scaled dynamic render targets `dyna_cb`/`dyna_db`, with sub-screen vehicle preview guard and automatic Standard-Z depth polarity detection) directly into **NVIDIA DLSS 4/4.5 + DLSS-G**, **AMD FSR 4.1.2 / 3.1.6 + Native Vulkan AMD FSR-FG**, and **Intel XeSS 2 + XeSS-FG + XeLL**.
+  - Cuts 4K GPU load by **3.3–3.4×** in races (`18.41 ms` → `5.45 ms` with DLSS 4.5 Perf + DLSS-G 2×, `5.60 ms` with FSR 4.1.2 + AMD FSR-FG 2×, `6.19 ms` with XeSS 2 + XeSS-FG 2× + XeLL) for locked 60 FPS input / 120+ FPS output.
+  - Upgraded fallback present-stage optical flow (`runtime/shaders/temporal_mv.comp` v2) with 4×4 tile search (`±32 px`), 5-tap median smoothing, periodic-grid ambiguity detection, and DLSS 4 Secondary AI OFA invalid-MV handoff (`65504.0`).
+- **All-Vendor Super Resolution (`runtime/vk_temporal.c`, `vk_dlss.c`, `sl_shim.cpp`, `vk_fsr4.cpp`, `vk_xess.cpp`, `vk_upscale.c`):**
+  - **NVIDIA Streamline 2.14.16 DLSS 4 / 4.5 + DLAA** (`Transformer 2 M/L`, `Transformer K`, `CNN F`, `Auto`).
+  - **AMD FidelityFX SDK 2.4.0 FSR 4.1.2 ML (INT8 Lite) & FSR 3.1.6** (Windows + native Linux/Steam Deck `libffx_vk_linux.so` bridge).
+  - **Intel XeSS 2/3 (`libxess.dll` via Vulkan)**.
+  - **Universal Spatial Scalers:** AMD FSR 1.0 (clean default `fsr`), **NVIDIA Image Scaling (NIS)**, **MAKO Spatial Scaler**, Bilinear, and Off.
+- **All-Vendor Frame Generation & AMD FSR-FG 3-Layer HUD Protection (`runtime/vk_dlss.c`, `vk_fsr_fg.cpp`, `shaders/fsr_fg_hud_gate.comp`, `vk_xefg.cpp`, `vk_fg.c`, `gfx_present.c`, `vk_backend.c`):**
+  - **NVIDIA Streamline DLSS-G & Multi-Frame Generation (2× / 3× / 4× / 6× MFG)** with tear-free `FIFO` V-Sync preservation and NVIDIA's G-SYNC/VRR ceiling Reflex cap (`hz - hz²/3600`).
+  - **AMD Native Vulkan FSR Frame Generation (`amd_fidelityfx_framegeneration_vk.dll` — FSR 4.0.2 ML FG / FSR 3.1.6–3.1.7 analytical FG)** via FidelityFX SDK v2.4.0 native Vulkan swapchain replacement, using a 4-slot committed Tier 1 frame ring (`vk_fsr_fg_commit_frame`), exact 16:9 viewport `generationRect`, F1 menu pause, pre-ImGui `HUDLessColor` snapshot for the FPS overlay, and a render-res `fsr_fg_hud_gate.comp` pass (`~0.04 ms`) that zeroes MVs and promotes depth on composited 2D HUD pixels to eliminate HUD distortion and wobbling.
+  - **Intel XeSS-FG 3.0 (`libxess_fg.dll`)** via a zero-link-dependency Windows Vulkan→DX12 shared timeline-fence interop bridge.
+  - **Universal GPU Compute Optical-Flow Frame Generation (`vk_fg.c`, 2× / 3× / 4×)** with GPU-timestamp half-frame pacing (`8.333 ms` grid for OLED VRR displays) running on all Vulkan GPUs with zero external DLLs.
+- **OLED VRR Flicker Guards & Multi-Thread Stability (`runtime/sl_shim.cpp`, `vk_dlss.c`, `vk_fsr4.cpp`, `vk_xess.cpp`, `gfx_present.c`, `platform/win32.c`):**
+  - Disabled NGX `useAutoExposure` on SDR frames (`hdr == 0`), gated the Reflex VRR-ceiling cap strictly to active VRR-override conditions under `FIFO`, populated `bb_rect` consistently, and prevented fullscreen startup swapchain extent drift.
+  - Added `nvn2_ever` + `vk_present_drain()` permanent replay-thread context ownership handoff and `vk_queue_lock()` around `vkDeviceWaitIdle` in `vk_fsr4.cpp` / `vk_xess.cpp` to eliminate cross-thread context faults when pairing FSR/XeSS with Frame Generation.
+  - Hardened clean process exit on Windows (`TerminateProcess` after saving settings/caches) to eliminate NVIDIA Streamline DLL teardown crashes (`0xc0000005`).
+- **All-Vendor Low Latency & Experimental Frame Warp (`runtime/vk_framewarp.c`, `vk_xefg.cpp`, `gfx_present.c`):**
+  - **NVIDIA Reflex** (`VK_NV_low_latency2` + Streamline Reflex/PCL), **AMD Anti-Lag 2** (`VK_AMD_anti_lag`), and **Intel XeLL (`libxell.dll`)** standalone and paired with XeSS-FG.
+  - **Reflex 2–style Pure-Vulkan Frame Warp** (`framewarp = 0` / Off by default, clearly labeled Experimental in F1 Menu and Launcher).
+- **Native Linux & Steam Deck AppImage (`tools/build_slowsep_linux.py`, `.github/workflows/release-linux.yml`):**
+  - Self-contained 100% Pure-Rust `SteelTemple-FF-SlowSeparation-0.3.0-x86_64.AppImage` built against Steam Runtime 3 Sniper (`glibc 2.31`) with bundled `FFLauncher`, `st-recomp`, `ns2_xlate`, pruned LLVM + Sniper sysroot, `libffrt.a`, SDL3, and `bin/fsr4/libffx_vk_linux.so` + AMD FSR 4.1.2 INT8 Lite / 3.1.6.
+- **Direct In-Place `.nup` RomFS (`TOTKRFS2`) & Single-File `shader-cache.pack` (`TKSPACK1`):**
+  - `runtime/romfs.c` now reads `TOTKRFS2` direct-NUP indexes directly from `.nup` files with superblock + TOC SHA-256 verification and zero disk duplication while keeping 100% `TOTKRFS1` backward compatibility.
+  - Prewarmed shaders automatically fold into a single `shader-cache/shader-cache.pack` archive (`1,007` loose files → `1` file).
+- **Stability & Clean Defaults Hardening:**
+  - Switched fresh-install `vk_present` default to tear-free `fifo` (`--probe-cfg` updated), tightened Vulkan 1.4 `host_image_copy` to require `identicalMemoryTypeRequirements && rebar >= 512 MiB` (and disabled while Streamline interposes Vulkan), added discrete-GPU `memory = import -> auto` auto-repair, and added `#26` long-session Render Target View OOM recovery while preserving `VK_IMAGE_USAGE_SAMPLED_BIT`.
+  - Shipped universal `x86-64-v2` `libffrt.a` (`0` unguarded AVX/AVX2 instructions).
+
+---
+
 ## [0.2.0] - 2026-12-12
 
 ### 🦀 100% Pure-Rust Pipeline, Dual `v1.4.0` + `v1.0.0` Support, Vulkan 1.4 Fast-Path & 66× Faster Track Loads

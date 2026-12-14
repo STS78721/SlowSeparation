@@ -774,14 +774,47 @@ VkImageView vk_exec_target_view(const VkTexImage *img, VkFormat format, VkImageV
     if (!view) {
         VkImageViewCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img->image,
                                     .viewType = type, .format = format, .subresourceRange = {aspect, level, 1, base, layers}};
-        VkImageViewUsageCreateInfo use = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
-                                          .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
-        if (blocks) ci.pNext = &use;   // not the BC image's sampling and transfer usages
-        // Attachment views never use storage and sRGB images carry mutable storage usage from vk_texture.c create_tex.
-        else if (img->usage & VK_IMAGE_USAGE_STORAGE_BIT)
-            use.usage = img->usage & ~VK_IMAGE_USAGE_STORAGE_BIT, ci.pNext = &use;
-        if (vkCreateImageView(vk_ctx()->device, &ci, NULL, &view) != VK_SUCCESS)
-            rt_fatal("vk: render target view (format %d) could not be created", (int)format);
+        int is_ds = (aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+        VkImageUsageFlags att_use = is_ds ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        VkImageViewUsageCreateInfo use = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = att_use};
+        // For same-format non-block views, strip only STORAGE_BIT while preserving SAMPLED_BIT so shaders and
+        // upscalers sampling an attachment view never read black; fall back to strict att_use only for block views,
+        // format reinterpretations, or if vkCreateImageView rejects the broader usage mask.
+        if (blocks || format != img->format) {
+            ci.pNext = &use;
+        } else if (img->usage & VK_IMAGE_USAGE_STORAGE_BIT) {
+            use.usage = (img->usage & ~VK_IMAGE_USAGE_STORAGE_BIT) | att_use;
+            ci.pNext = &use;
+        }
+        VkResult vr = vkCreateImageView(vk_ctx()->device, &ci, NULL, &view);
+        if (vr != VK_SUCCESS && (!ci.pNext || use.usage != att_use)) {
+            use.usage = att_use;
+            ci.pNext = &use;
+            vr = vkCreateImageView(vk_ctx()->device, &ci, NULL, &view);
+        }
+        if (vr == VK_ERROR_OUT_OF_DEVICE_MEMORY || vr == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            int freed = vk_texture_evict_oom_locked();
+            vr = vkCreateImageView(vk_ctx()->device, &ci, NULL, &view);
+            if (vr == VK_SUCCESS) {
+                static int logged_oom;
+                if (logged_oom++ < 8)
+                    rt_log("vk: recovered render target view (format %d) after evicting %d released textures",
+                           (int)format, freed);
+            }
+        }
+        if (vr != VK_SUCCESS && format != img->format) {
+            ci.format = img->format;
+            vr = vkCreateImageView(vk_ctx()->device, &ci, NULL, &view);
+        }
+        if (vr != VK_SUCCESS) {
+            static int logged_fail;
+            if (logged_fail++ < 16)
+                rt_log("vk: render target view failed (rc=%d, fmt=%d img_fmt=%d usage=%#x type=%d asp=%#x L%u/%u lay=%u+%u/%u): skipping attachment",
+                       (int)vr, (int)format, (int)img->format, (unsigned)img->usage, (int)type, (unsigned)aspect,
+                       level, img->levels, base, layers, img->layers);
+            vk_texture_unlock();
+            return VK_NULL_HANDLE;
+        }
         ViewNode *n = malloc(sizeof *n);
         if (!n) rt_fatal("vk: out of memory");
         *n = (ViewNode){nvn_hm_get(&views_by_image, &img->image), k, view};

@@ -4,7 +4,7 @@
   "display_name": "Fast Fusion",
   "title_id": "040041E0212AE000",
   "display_version": "1.0.0",
-  "port_version": "0.2.0",
+  "port_version": "0.3.0",
   "exefs_sha256": {
     "main": "59bccf61678a9f8f6a41916a0741f8219e0d0b3f9d7749a52ce982ebd734b6ef",
     "main.npdm": "b60b3f62520aebc8f8f6d041a4aada054c71856d55b8bd75ea0c8b90582e1d9e",

@@ -46,6 +46,13 @@ extern "C" {
 #include "sysinfo.h"
 #include "ui/menu.h"
 #include "ui_text.h"
+#include "vk_dlss.h"
+#include "vk_fg.h"
+#include "vk_framewarp.h"
+#include "vk_fsr4.h"
+#include "vk_fsr_fg.h"
+#include "vk_xefg.h"
+#include "vk_xess.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
@@ -61,6 +68,7 @@ int vk_gpu_is_rx9000(void);
 int vk_gpu_is_intel(void);
 int vk_gpu_is_intel_arc(void);
 int vk_has_amd_antilag(void);
+int vk_has_reflex(void);
 int vk_fg_active_multiplier(void);
 
 double frame_step_limit_hz(void);
@@ -253,7 +261,7 @@ static void make_context(void) {
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    io.BackendPlatformName = "dkb_menu";
+    io.BackendPlatformName = "ff_menu";
     style_init(g_base_style);
     ImGui::GetStyle() = g_base_style;
     g_ctx_ok = 1;
@@ -283,7 +291,7 @@ static int vk_up(const MenuTarget *t) {
     ii.Queue = t->queue;
     ii.DescriptorPoolSize = 16;
     ii.MinImageCount = 2;
-    ii.ImageCount = 4;   // vertex buffers rotate per recorded frame: more than gfx_present.c's 2 frames in flight
+    ii.ImageCount = 8;   // vertex buffers rotate per recorded frame: matches gfx_present.c's 8 frames in flight
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     ii.UseDynamicRendering = true;
     g_vk_fmt = t->format;
@@ -654,6 +662,39 @@ static void tab_display(float scale) {
     opt_end();
 }
 
+static double g_perf_base_fps = 0.0;
+static double g_perf_fg_out_fps = 0.0;
+static int g_perf_fg_mult_active = 1;
+
+static const char *fg_status_note(void) {
+    static char note[128];
+    if (vk_fsr_fg_active()) {
+        const char *fv = vk_fsr_fg_version_str();
+        uint64_t gf = vk_fsr_fg_generated_frames();
+        if (g_perf_fg_mult_active > 1 && g_perf_fg_out_fps > 1.0)
+            snprintf(note, sizeof note, "AMD FSR FG %s · %.0f FPS (2x · %.0f base · %llu gen)",
+                     fv && fv[0] ? fv : "Vulkan", g_perf_fg_out_fps, g_perf_base_fps, (unsigned long long)gf);
+        else
+            snprintf(note, sizeof note, "AMD FSR FG %s · active (2x · %llu gen)",
+                     fv && fv[0] ? fv : "Vulkan", (unsigned long long)gf);
+        return note;
+    }
+    if (vk_xefg_active()) {
+        const char *xv = vk_xefg_version_str();
+        int xm = vk_xefg_active_multiplier();
+        uint64_t xgen = vk_xefg_generated_frames();
+        if (g_perf_fg_mult_active > 1 && g_perf_fg_out_fps > 1.0)
+            snprintf(note, sizeof note, "Intel XeSS-FG%s%s · %.0f FPS (%dx · %.0f base · %llu gen)",
+                     xv && xv[0] ? " v" : "", xv && xv[0] ? xv : "", g_perf_fg_out_fps, xm, g_perf_base_fps,
+                     (unsigned long long)xgen);
+        else
+            snprintf(note, sizeof note, "Intel XeSS-FG%s%s %dx active (%llu gen)",
+                     xv && xv[0] ? " v" : "", xv && xv[0] ? xv : "", xm, (unsigned long long)xgen);
+        return note;
+    }
+    return nullptr;
+}
+
 static void tab_graphics(float scale) {
     opt_begin("##graphics", scale);
     {
@@ -662,28 +703,150 @@ static void tab_graphics(float scale) {
         opt_choice_list("NS2_RESOLUTION", UI_MENU_RESOLUTION, vals, names, 6, UI_MENU_RESOLUTION_DESC);
     }
     {
+        static const char *const asp_vals[] = {"fit", "auto", "16:9", "21:9", "16:10", "stretch"};
+        static const char *const asp_names[] = {"16:9 (Fit)", "Auto (Display)", "16:9", "21:9 Ultrawide", "16:10", "Stretch"};
+        opt_choice_list("NS2_ASPECT", UI_MENU_ASPECT, asp_vals, asp_names, 6, UI_MENU_ASPECT_DESC);
+    }
+    {
         static const char *const vals[] = {"game", "2", "4", "8", "16"};
         const char *names[] = {menu_text(UI_MENU_ANISO_GAME), "2x", "4x", "8x", "16x"};
         opt_choice_list("NS2_ANISO", UI_MENU_ANISO, vals, names, 5, UI_MENU_ANISO_DESC);
     }
     {
-        static const char *const up_vals[] = {"fsr", "bilinear", "off"};
-        static const char *const up_names[] = {"AMD FSR 1.0", "Bilinear", "Off"};
-        opt_choice_list("NS2_UPSCALER", UI_MENU_UPSCALER, up_vals, up_names, 3, UI_MENU_UPSCALER_DESC);
-        if (!strcmp(cfg_value("NS2_UPSCALER"), "fsr"))
+        const char *u = cfg_value("NS2_UPSCALER");
+        bool has_temporal_hook = true;
+#ifdef _WIN32
+        bool show_dlss = has_temporal_hook && (vk_gpu_is_nvidia() || !strcmp(u, "dlss"));
+        bool show_xess = has_temporal_hook;
+#else
+        bool show_dlss = has_temporal_hook && !strcmp(u, "dlss");
+        bool show_xess = has_temporal_hook && !strcmp(u, "xess");
+#endif
+        const char *up_vals[10], *up_names[10];
+        int up_n = 0;
+        up_vals[up_n] = "fsr";      up_names[up_n++] = "AMD FSR 1.0";
+        if (has_temporal_hook) {
+            up_vals[up_n] = "fsr4"; up_names[up_n++] = "AMD FSR 4 (4.1.2)";
+            up_vals[up_n] = "fsr3"; up_names[up_n++] = "AMD FSR 3.1";
+        }
+        if (show_dlss) {
+            up_vals[up_n] = "dlss"; up_names[up_n++] = "NVIDIA DLSS (Streamline)";
+        }
+        if (show_xess) {
+            up_vals[up_n] = "xess"; up_names[up_n++] = "Intel XeSS 2";
+        }
+        up_vals[up_n] = "nis";      up_names[up_n++] = "NVIDIA NIS";
+        up_vals[up_n] = "mako";     up_names[up_n++] = "MAKO Scaler";
+        up_vals[up_n] = "bilinear"; up_names[up_n++] = "Bilinear";
+        up_vals[up_n] = "off";      up_names[up_n++] = "Off";
+        opt_choice_list("NS2_UPSCALER", UI_MENU_UPSCALER, up_vals, up_names, up_n, UI_MENU_UPSCALER_DESC);
+        bool is_temporal = has_temporal_hook && (!strcmp(u, "dlss") || !strcmp(u, "fsr4") || !strcmp(u, "fsr3") || !strcmp(u, "xess"));
+        if (is_temporal) {
+            static const char *const dp_vals[] = {"native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"};
+            static const char *const dp_names[] = {"Native AA / DLAA (100%)", "Ultra Quality (77%)", "Quality (67%)",
+                                                   "Balanced (58%)", "Performance (50%)", "Ultra Performance (33%)"};
+            opt_choice_list("NS2_UPSCALER_PRESET", UI_MENU_UPSCALE_PRESET, dp_vals, dp_names, 6, UI_MENU_UPSCALE_PRESET_DESC);
+        }
+        if (has_temporal_hook && !strcmp(u, "dlss")) {
+            static const char *const dm_vals[] = {"auto", "transformer2", "transformer", "cnn"};
+            static const char *const dm_names[] = {"Auto", "Transformer 2 (DLSS 4.5 M/L)", "Transformer (DLSS 4 K)", "CNN (Preset F)"};
+            opt_choice_list("NS2_DLSS_MODEL", UI_MENU_DLSS_MODEL, dm_vals, dm_names, 4, UI_MENU_DLSS_MODEL_DESC);
+        } else if (has_temporal_hook && !strcmp(u, "fsr4")) {
+            static const char *const fm_vals[] = {"auto", "lite"};
+            static const char *const fm_names[] = {"Auto (GPU Optimal)", "INT8 Lite (Handheld / Fast)"};
+            opt_choice_list("NS2_FSR4_MODEL", UI_MENU_FSR4_MODEL, fm_vals, fm_names, 2, UI_MENU_FSR4_MODEL_DESC);
+        }
+        if (!strcmp(u, "fsr4") || !strcmp(u, "fsr3") || !strcmp(u, "fsr") || !strcmp(u, "nis") || !strcmp(u, "mako")) {
             opt_slider("NS2_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
+        }
     }
     {
-        static const char *const fg_vals[] = {"off", "msm_fg", "fsr3_fg", "xefg"};
-        static const char *const fg_names[] = {"Off", "Nodix SMFG", "AMD FSR 3 FG", "Intel XeFG"};
-        opt_choice_list("NS2_FG_MODE", UI_MENU_FG_MODE, fg_vals, fg_names, 4, UI_MENU_FG_MODE_DESC);
-        if (strcmp(cfg_value("NS2_FG_MODE"), "off") != 0) {
-            static const char *const mult_vals[] = {"2x", "3x", "4x"};
-            opt_choice_list("NS2_FG_MULT", UI_MENU_FG_MULT, mult_vals, mult_vals, 3, UI_MENU_FG_MULT_DESC);
-            static const char *const ll_vals[] = {"auto", "boost", "on", "off"};
-            static const char *const ll_names[] = {"Automatic", "On + Boost", "On", "Off"};
-            opt_choice_list("NS2_LOW_LATENCY", UI_MENU_LOW_LATENCY, ll_vals, ll_names, 4, UI_MENU_LOW_LATENCY_DESC);
+        const char *cur_fg = cfg_value("NS2_FG_MODE");
+        bool has_temporal_hook = true;
+#ifdef _WIN32
+        bool show_dlss_fg = has_temporal_hook && (vk_gpu_is_rtx40_plus() || vk_dlssg_available() || !strcmp(cur_fg, "dlss_fg"));
+        bool show_fsr_fg = true;
+        bool show_xefg = true;
+#else
+        bool show_dlss_fg = has_temporal_hook && !strcmp(cur_fg, "dlss_fg");
+        bool show_fsr_fg = vk_fsr_fg_available() || !strcmp(cur_fg, "fsr3_fg");
+        bool show_xefg = vk_xefg_available() || !strcmp(cur_fg, "xefg");
+#endif
+        const char *fg_vals[5], *fg_names[5];
+        int fg_n = 0;
+        fg_vals[fg_n] = "off";          fg_names[fg_n++] = "Off";
+        if (show_dlss_fg) {
+            fg_vals[fg_n] = "dlss_fg";  fg_names[fg_n++] = "NVIDIA DLSS FG (Streamline)";
         }
+        if (show_fsr_fg) {
+            fg_vals[fg_n] = "fsr3_fg";  fg_names[fg_n++] = "AMD FSR FG (4.0/3.1 Vulkan)";
+        }
+        if (show_xefg) {
+            fg_vals[fg_n] = "xefg";     fg_names[fg_n++] = "Intel XeSS-FG (DX12 Interop)";
+        }
+        fg_vals[fg_n] = "optical_flow"; fg_names[fg_n++] = "Optical Flow (GPU)";
+        int cur_idx = 0;
+        if (cur_fg && strcmp(cur_fg, "off") != 0) {
+            bool matched = false;
+            for (int i = 1; i < fg_n; i++) {
+                if (!strcmp(cur_fg, fg_vals[i])) { cur_idx = i; matched = true; break; }
+            }
+            if (!matched) {
+                if (!strcmp(cur_fg, "fsr4_fg") || !strcmp(cur_fg, "fsr_fg")) {
+                    for (int i = 1; i < fg_n; i++)
+                        if (!strcmp(fg_vals[i], "fsr3_fg")) { cur_idx = i; matched = true; break; }
+                }
+                if (!matched) cur_idx = fg_n - 1;
+            }
+        }
+        opt_choice_list("NS2_FG_MODE", UI_MENU_FG_MODE, fg_vals, fg_names, fg_n, UI_MENU_FG_MODE_DESC, cur_idx,
+                        fg_status_note());
+        cur_fg = cfg_value("NS2_FG_MODE");
+        if (cur_idx > 0) {
+            bool is_dlss_fg = !strcmp(fg_vals[cur_idx], "dlss_fg");
+            bool is_fsr_fg = !strcmp(fg_vals[cur_idx], "fsr3_fg");
+            bool is_xefg = !strcmp(fg_vals[cur_idx], "xefg");
+            if (!is_fsr_fg && !vk_fsr_fg_active()) {
+                if (is_dlss_fg && (vk_gpu_is_rtx50() || vk_dlssg_max_mult() >= 6)) {
+                    static const char *const mult_vals[] = {"2x", "3x", "4x", "6x"};
+                    static const char *const mult_names[] = {"2x (2x FPS)", "3x (3x FPS)", "4x (4x FPS)", "6x (RTX 50 MFG)"};
+                    opt_choice_list("NS2_FG_MULT", UI_MENU_FG_MULT, mult_vals, mult_names, 4, UI_MENU_FG_MULT_DESC);
+                } else {
+                    static const char *const mult_vals[] = {"2x", "3x", "4x"};
+                    static const char *const mult_names[] = {"2x (2x FPS)", "3x (3x FPS)", "4x (4x FPS)"};
+                    opt_choice_list("NS2_FG_MULT", UI_MENU_FG_MULT, mult_vals, mult_names, 3, UI_MENU_FG_MULT_DESC);
+                }
+            }
+            if (!is_dlss_fg && !is_fsr_fg && !is_xefg)
+                opt_slider("NS2_FG_FLOW", UI_MENU_FG_FLOW, 10, 100, UI_MENU_FG_FLOW_DESC, 5, "%.0f %%");
+        }
+        if (vk_has_reflex()) {
+            const bool fg_forces_reflex = !strcmp(cur_fg, "dlss_fg") && !strcmp(cfg_value("NS2_REFLEX"), "off");
+            static const char *const ref_vals[] = {"off", "on", "boost"};
+            static const char *const ref_names[] = {"Off", "On", "On + Boost"};
+            opt_choice_list("NS2_REFLEX", UI_MENU_REFLEX, ref_vals, ref_names, 3, UI_MENU_REFLEX_DESC,
+                            fg_forces_reflex ? 1 : -1,
+                            fg_forces_reflex ? "auto-engaged with DLSS Frame Gen" : nullptr);
+        }
+        if (vk_has_amd_antilag()) {
+            static const char *const al_vals[] = {"off", "on"};
+            static const char *const al_names[] = {"Off", "On"};
+            opt_choice_list("NS2_ANTILAG2", UI_MENU_ANTILAG2, al_vals, al_names, 2, UI_MENU_ANTILAG2_DESC);
+        }
+        if (vk_xell_available() || vk_gpu_is_intel() || !strcmp(cur_fg, "xefg")) {
+            const bool fg_forces_xell = !strcmp(cur_fg, "xefg") && !strcmp(cfg_value("NS2_XELL"), "off");
+            static const char *const xl_vals[] = {"off", "on"};
+            static const char *const xl_names[] = {"Off", "On"};
+            opt_choice_list("NS2_XELL", UI_MENU_XELL, xl_vals, xl_names, 2, UI_MENU_XELL_DESC,
+                            fg_forces_xell ? 1 : -1,
+                            fg_forces_xell ? "auto-engaged with Intel XeSS Frame Gen" : nullptr);
+        }
+    }
+    opt_toggle("NS2_FRAMEWARP", UI_MENU_FRAMEWARP, UI_MENU_FRAMEWARP_DESC);
+    if (cfg_bool("NS2_FRAMEWARP")) {
+        static const char *const fw_vals[] = {"auto", "rstick", "steer", "demo"};
+        static const char *const fw_names[] = {"Auto", "Camera stick", "Left stick", "Demo sweep"};
+        opt_choice_list("NS2_FRAMEWARP_MODE", UI_MENU_FRAMEWARP_MODE, fw_vals, fw_names, 4, UI_MENU_FRAMEWARP_MODE_DESC);
     }
     opt_end();
 }
@@ -1049,9 +1212,12 @@ static unsigned g_perf_ver = ~0u;
 static int g_perf_mode;                  // 0 off, 1 fps, 2 full
 static std::atomic<int> g_perf_save;     // F10 changed the mode: dkb.ini is written on the present thread
 static uint64_t g_perf_last_ns, g_perf_win_ns, g_perf_max_ns;
+static uint64_t g_perf_fsr_fg_last, g_perf_xefg_last;
 static int g_perf_frames;
 static char g_perf_text[96];
 static char g_perf_fps_num[32];
+static char g_perf_fg_tag[64];
+static double g_perf_out_fps;
 static char g_perf_ms_num[32];
 static uint32_t g_dt_ring[1000];
 static int g_dt_count = 0;
@@ -1100,6 +1266,13 @@ static void perf_tick(uint64_t now, const MenuTarget *t) {
         if (m != g_perf_mode) {
             g_perf_last_ns = 0, g_perf_text[0] = 0;
             g_perf_fps_num[0] = 0;
+            g_perf_fg_tag[0] = 0;
+            g_perf_out_fps = 0.0;
+            g_perf_base_fps = 0.0;
+            g_perf_fg_out_fps = 0.0;
+            g_perf_fg_mult_active = 1;
+            g_perf_fsr_fg_last = vk_fsr_fg_generated_frames();
+            g_perf_xefg_last = vk_xefg_generated_frames();
             g_perf_1pct_num[0] = 0;
             g_perf_01pct_num[0] = 0;
             if (m == 2) perf_gpu_once(t);
@@ -1107,11 +1280,15 @@ static void perf_tick(uint64_t now, const MenuTarget *t) {
         }
         g_perf_mode = m;
     }
-    if (g_perf_mode != 1) return;
+    if (!g_perf_mode) return;
     uint64_t d = now - g_perf_last_ns;
     if (!g_perf_last_ns || d > 2000000000ull) {   // first frame, or a stall the window should not average in
         g_perf_win_ns = g_perf_max_ns = 0;
         g_perf_frames = 0;
+        (void)vk_dlssg_take_presented();
+        (void)vk_fg_take_generated();
+        g_perf_fsr_fg_last = vk_fsr_fg_generated_frames();
+        g_perf_xefg_last = vk_xefg_generated_frames();
     } else {
         g_perf_win_ns += d;
         g_perf_frames++;
@@ -1125,9 +1302,66 @@ static void perf_tick(uint64_t now, const MenuTarget *t) {
         if (g_perf_win_ns >= 500000000ull) {
             double base_fps = (g_perf_frames * 1e9) / (double)g_perf_win_ns;
             double base_ms = ((double)g_perf_win_ns / (double)g_perf_frames) / 1e6;
+            uint32_t dlssg_pres = vk_dlssg_take_presented();
+            uint32_t of_gen = vk_fg_take_generated();
+            uint32_t dlssg_cfg = vk_dlssg_frames();
+            uint32_t dlssg_run = vk_dlssg_running();
+            uint64_t fsr_now = vk_fsr_fg_generated_frames();
+            uint64_t fsr_delta = fsr_now >= g_perf_fsr_fg_last ? (fsr_now - g_perf_fsr_fg_last) : 0;
+            g_perf_fsr_fg_last = fsr_now;
+            uint64_t xe_now = vk_xefg_generated_frames();
+            uint64_t xe_delta = xe_now >= g_perf_xefg_last ? (xe_now - g_perf_xefg_last) : 0;
+            g_perf_xefg_last = xe_now;
+            int of_m = vk_fg_active_multiplier();
+            double shown_fps = base_fps;
+            int active_mult = 1;
+            g_perf_fg_tag[0] = 0;
 
-            if (base_fps >= 100.0) snprintf(g_perf_fps_num, sizeof g_perf_fps_num, "%.0f FPS", base_fps);
-            else snprintf(g_perf_fps_num, sizeof g_perf_fps_num, "%.1f FPS", base_fps);
+            if (dlssg_cfg > 0) {
+                if (dlssg_pres > (uint32_t)g_perf_frames) {
+                    shown_fps = (dlssg_pres * 1e9) / (double)g_perf_win_ns;
+                    uint32_t mult = dlssg_run ? dlssg_run : (dlssg_cfg + 1);
+                    active_mult = (int)mult;
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · DLSS FG %ux", base_fps, mult);
+                } else {
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · DLSS FG %s", base_fps,
+                             g_open.load(std::memory_order_relaxed) ? "paused" : "idle");
+                }
+            } else if (vk_fsr_fg_active()) {
+                if (fsr_delta > 0) {
+                    shown_fps = ((double)((uint64_t)g_perf_frames + fsr_delta) * 1e9) / (double)g_perf_win_ns;
+                    active_mult = 2;
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · FSR FG 2x", base_fps);
+                } else {
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · FSR FG idle", base_fps);
+                }
+            } else if (vk_xefg_active()) {
+                int xm = vk_xefg_active_multiplier();
+                if (xe_delta > 0) {
+                    shown_fps = ((double)((uint64_t)g_perf_frames + xe_delta) * 1e9) / (double)g_perf_win_ns;
+                    active_mult = xm > 1 ? xm : 2;
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · XeSS-FG %dx", base_fps, active_mult);
+                } else {
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · XeSS-FG idle", base_fps);
+                }
+            } else if (of_m > 1) {
+                if (of_gen > 0) {
+                    shown_fps = ((double)(g_perf_frames + (int)of_gen) * 1e9) / (double)g_perf_win_ns;
+                    active_mult = of_m;
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · Optical Flow %dx", base_fps, of_m);
+                } else {
+                    snprintf(g_perf_fg_tag, sizeof g_perf_fg_tag, "Base %.0f · Optical Flow idle", base_fps);
+                }
+            }
+            g_perf_base_fps = base_fps;
+            g_perf_fg_out_fps = shown_fps;
+            g_perf_fg_mult_active = active_mult;
+            g_perf_out_fps = shown_fps;
+
+            if (shown_fps >= 100.0 || g_perf_fg_tag[0])
+                snprintf(g_perf_fps_num, sizeof g_perf_fps_num, "%.0f FPS", shown_fps);
+            else
+                snprintf(g_perf_fps_num, sizeof g_perf_fps_num, "%.1f FPS", shown_fps);
             snprintf(g_perf_ms_num, sizeof g_perf_ms_num, "%.1f ms", base_ms);
             if (g_dt_count >= 10) {
                 uint32_t sorted_dt[1000];
@@ -1199,56 +1433,77 @@ static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 static void perf_picture(const MenuTarget *t, const ImVec4 &c) {
     unsigned out[2], scene[2];
     res_sizes(out, scene);
-    char v[8][64];
+    char v[7][64];
     snprintf(v[0], sizeof v[0], menu_text(UI_MENU_OV_FMT_SIZE), t->width, t->height);
     snprintf(v[1], sizeof v[1], menu_text(UI_MENU_OV_FMT_SIZE), (unsigned)t->image_w, (unsigned)t->image_h);
     snprintf(v[2], sizeof v[2], menu_text(UI_MENU_OV_FMT_SCENE), scene[0], scene[1], scene[0] * 100.0 / out[0]);
-    if (!strcmp(cfg_value("NS2_UPSCALER"), "smrs")) {
-        int s = cfg_int("NS2_SHARPNESS");
-        const char *p = cfg_value("NS2_UPSCALER_PRESET");
-        const char *op = cfg_value("NS2_OPERATION_MODE");
-        bool is_hh = (op && !strcmp(op, "handheld"));
-        snprintf(v[3], sizeof v[3], "Nodix SMRS (%s, %s, %d%% Sharp)",
-                 is_hh ? "Handheld 1080p" : "Docked 1620p",
-                 p ? p : "Quality", s < 0 ? 0 : s > 100 ? 100 : s);
+    const char *u_now = cfg_value("NS2_UPSCALER");
+    const char *p_now = cfg_value("NS2_UPSCALER_PRESET");
+    uint32_t dg_now = vk_dlssg_frames();
+    int fgm_now = vk_fg_active_multiplier();
+    char fg_suf[32] = "";
+    if (dg_now > 0) snprintf(fg_suf, sizeof fg_suf, " + DLSS-G %ux", dg_now + 1);
+    else if (vk_fsr_fg_active()) snprintf(fg_suf, sizeof fg_suf, " + FSR FG 2x");
+    else if (vk_xefg_active()) snprintf(fg_suf, sizeof fg_suf, " + XeSS-FG %dx", vk_xefg_active_multiplier());
+    else if (fgm_now > 1) snprintf(fg_suf, sizeof fg_suf, " + OF %dx", fgm_now);
+    if (!strcmp(u_now, "dlss") && vk_dlss_available()) {
+        snprintf(v[3], sizeof v[3], fg_suf[0] ? "DLSS (%s)%s" : "NVIDIA DLSS (%s)", p_now ? p_now : "quality", fg_suf);
+    } else if ((!strcmp(u_now, "fsr4") || !strcmp(u_now, "fsr3")) && vk_fsr4_available()) {
+        const char *fv = vk_fsr4_version_str();
+        snprintf(v[3], sizeof v[3], fg_suf[0] ? "FSR %s (%s)%s" : "AMD FSR %s (%s)", *fv ? fv : "4", p_now ? p_now : "quality", fg_suf);
+    } else if (!strcmp(u_now, "xess") && vk_xess_available()) {
+        const char *xv = vk_xess_version_str();
+        snprintf(v[3], sizeof v[3], fg_suf[0] ? "XeSS %s (%s)%s" : "Intel XeSS %s (%s)", *xv ? xv : "2", p_now ? p_now : "quality", fg_suf);
     } else if (t->scaler == 2) {
         int s = cfg_int("NS2_SHARPNESS");
-        snprintf(v[3], sizeof v[3], menu_text(UI_MENU_OV_FMT_FSR), s < 0 ? 0 : s > 100 ? 100 : s);
+        s = s < 0 ? 0 : s > 100 ? 100 : s;
+        if (!strcmp(u_now, "nis")) snprintf(v[3], sizeof v[3], fg_suf[0] ? "NVIDIA NIS (%d%%)%s" : "NVIDIA NIS, sharpness %d%%", s, fg_suf);
+        else if (!strcmp(u_now, "mako")) snprintf(v[3], sizeof v[3], fg_suf[0] ? "MAKO (%d%%)%s" : "MAKO Scaler, sharpness %d%%", s, fg_suf);
+        else if (fg_suf[0]) snprintf(v[3], sizeof v[3], "FSR 1 (%d%%)%s", s, fg_suf);
+        else snprintf(v[3], sizeof v[3], menu_text(UI_MENU_OV_FMT_FSR), s);
     } else {
-        snprintf(v[3], sizeof v[3], "%s", menu_text(t->scaler ? UI_MENU_OV_SCALE_BILINEAR : UI_MENU_OV_SCALE_NONE));
+        if (dg_now > 0) snprintf(v[3], sizeof v[3], "Native + DLSS-G %ux", dg_now + 1);
+        else if (vk_fsr_fg_active()) snprintf(v[3], sizeof v[3], "Native + FSR FG 2x");
+        else if (vk_xefg_active()) snprintf(v[3], sizeof v[3], "Native + XeSS-FG %dx", vk_xefg_active_multiplier());
+        else if (fgm_now > 1) snprintf(v[3], sizeof v[3], "Optical Flow %dx", fgm_now);
+        else snprintf(v[3], sizeof v[3], "%s", menu_text(t->scaler ? UI_MENU_OV_SCALE_BILINEAR : UI_MENU_OV_SCALE_NONE));
     }
     const char *ref = cfg_value("NS2_REFLEX");
     const char *al = cfg_value("NS2_ANTILAG2");
-    const char *xl = cfg_value("NS2_XELL");
-    if (vk_gpu_is_nvidia()) {
-        snprintf(v[4], sizeof v[4], !strcmp(ref, "boost") ? "Reflex (On + Boost)" : !strcmp(ref, "on") ? "Reflex (On)" : "Off");
-    } else if (vk_has_amd_antilag()) {
-        snprintf(v[4], sizeof v[4], !strcmp(al, "on") ? "Anti-Lag 2 (On)" : "Off");
-    } else if (vk_gpu_is_intel()) {
-        snprintf(v[4], sizeof v[4], !strcmp(xl, "boost") ? "XeLL (On + Boost)" : !strcmp(xl, "on") ? "XeLL (On)" : "Off");
-    } else {
-        snprintf(v[4], sizeof v[4], !strcmp(ref, "boost") ? "Low Latency (Boost)" : !strcmp(ref, "on") ? "Low Latency (On)" : "Off");
+    bool fw = vk_framewarp_active() != 0;
+    bool xell = vk_xell_active() != 0;
+    char ll_buf[48] = "Off";
+    if (vk_dlssg_reflex()) {
+        snprintf(ll_buf, sizeof ll_buf, "%s", !strcmp(ref, "boost") ? "SL Reflex (Boost)" : "SL Reflex (On)");
+    } else if (vk_has_reflex() && strcmp(ref, "off") != 0) {
+        snprintf(ll_buf, sizeof ll_buf, "%s", !strcmp(ref, "boost") ? "Reflex (Boost)" : "Reflex (On)");
+    } else if (vk_has_amd_antilag() && !strcmp(al, "on")) {
+        snprintf(ll_buf, sizeof ll_buf, "Anti-Lag 2 (On)");
     }
-    const char *fg_m = cfg_value("NS2_FG_MODE");
-    if (fg_m && strcmp(fg_m, "off") != 0) {
-        snprintf(v[5], sizeof v[5], "Off (Not active yet)");
+    if (xell) {
+        if (!strcmp(ll_buf, "Off")) snprintf(ll_buf, sizeof ll_buf, "XeLL (On)");
+        else { size_t n = strlen(ll_buf); snprintf(ll_buf + n, sizeof ll_buf - n, " + XeLL"); }
+    }
+    if (fw) {
+        if (!strcmp(ll_buf, "Off")) snprintf(v[4], sizeof v[4], "Frame Warp (Exp)");
+        else snprintf(v[4], sizeof v[4], "%s + Frame Warp", ll_buf);
     } else {
-        snprintf(v[5], sizeof v[5], "Off");
+        snprintf(v[4], sizeof v[4], "%s", ll_buf);
     }
     double hz = frame_step_limit_hz();
-    snprintf(v[6], sizeof v[6], "%s", menu_text(UI_MENU_OV_NONE));
-    if (hz > 0) snprintf(v[6], sizeof v[6], menu_text(UI_MENU_OV_FPS), hz);
+    snprintf(v[5], sizeof v[5], "%s", menu_text(UI_MENU_OV_NONE));
+    if (hz > 0) snprintf(v[5], sizeof v[5], menu_text(UI_MENU_OV_FPS), hz);
     const char *pm = present_name(gfx_window_present_mode());
-    snprintf(v[7], sizeof v[7], "%s", pm ? pm : menu_text(UI_MENU_OV_NONE));
-    static const char *const custom_labels[8] = {
-        "Window", "Output", "Scene", "Scaling", "Latency", "Frame Gen", "Limit", "Present"
+    snprintf(v[6], sizeof v[6], "%s", pm ? pm : menu_text(UI_MENU_OV_NONE));
+    static const char *const custom_labels[7] = {
+        "Window", "Output", "Scene", "Scaling", "Latency", "Limit", "Present"
     };
     if (!ImGui::BeginTable("##perfp", 2, ImGuiTableFlags_SizingFixedFit)) return;
     float vw = 0;
     for (auto &s : v) vw = fmaxf(vw, ImGui::CalcTextSize(s).x);
     ImGui::TableSetupColumn("##p0", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("##p1", ImGuiTableColumnFlags_WidthFixed, vw);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 7; i++) {
         ImGui::TableNextColumn();
         ImGui::TextColored(c, "%s", custom_labels[i]);
         ImGui::TableNextColumn();
@@ -1301,12 +1556,13 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
         perf_cell(UI_MENU_OV_GAME_GB, perf_gb(s.ram_game_mb));
         ImGui::TableNextColumn();   // the frame row: no label, the rate in its place
         char b[64];
-        snprintf(b, sizeof b, menu_text(UI_MENU_OV_FPS), s.fps);
+        snprintf(b, sizeof b, menu_text(UI_MENU_OV_FPS), g_perf_out_fps > 0.5 ? (float)g_perf_out_fps : s.fps);
         ImGui::TextColored(fps_c, "%s", b);
         perf_cell(UI_MENU_OV_FRAME_MS, s.frame_ms_avg);
         perf_cell(UI_MENU_OV_MAX_MS, s.frame_ms_max);
         ImGui::EndTable();
     }
+    if (g_perf_fg_tag[0]) ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.72f, 1.0f), "%s", g_perf_fg_tag);
     float top = s.frame_ms_max > 50 ? s.frame_ms_max : 50;
     // as wide as the panel the tables size; the plot does not count toward that width, so the panel can still shrink
     ImGuiWindow *win = ImGui::GetCurrentWindow();
@@ -1362,9 +1618,9 @@ static void perf_draw(const MenuTarget *t, float scale) {
     ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
     ImFont *font = ImGui::GetFont();
     float font_sz = 14.5f * scale, pad_x = 9.0f * scale, pad_y = 5.0f * scale, gap = 8.0f * scale;
-    const char *parts[4] = {g_perf_fps_num, g_perf_1pct_num, g_perf_01pct_num, g_perf_ms_num};
-    static const ImU32 cols[4] = {IM_COL32(255, 255, 255, 255), IM_COL32(210, 225, 245, 225), IM_COL32(180, 205, 235, 200),
-                                  IM_COL32(160, 185, 215, 230)};
+    const char *parts[5] = {g_perf_fps_num, g_perf_fg_tag, g_perf_1pct_num, g_perf_01pct_num, g_perf_ms_num};
+    static const ImU32 cols[5] = {IM_COL32(255, 255, 255, 255), IM_COL32(115, 232, 185, 240), IM_COL32(210, 225, 245, 225),
+                                  IM_COL32(180, 205, 235, 200), IM_COL32(160, 185, 215, 230)};
     float tw = 0;
     int n = 0;
     for (const char *p : parts)
@@ -1373,7 +1629,7 @@ static void perf_draw(const MenuTarget *t, float scale) {
     ImVec2 p_max(p_min.x + tw + pad_x * 2, p_min.y + font_sz + pad_y * 2);
     dl->AddRectFilled(p_min, p_max, IM_COL32(12, 16, 24, 210), 4.0f * scale);
     float x = p_min.x + pad_x;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         if (!parts[i][0]) continue;
         dl->AddText(font, font_sz, ImVec2(x, p_min.y + pad_y), cols[i], parts[i]);
         x += font->CalcTextSizeA(font_sz, FLT_MAX, -1.0f, parts[i]).x + gap;

@@ -22,9 +22,17 @@ typedef struct VkCtx {
     VkPhysicalDeviceMemoryProperties mem_props;
     uint32_t gfx_family;                    // graphics + compute + presentation on win32
     uint32_t xfer_family;                   // a transfer-only family when the GPU has one, else gfx_family
+    uint32_t present_family;                // dedicated present queue family for native Vulkan FSR FG (else gfx_family)
+    uint32_t acquire_family;                // dedicated acquire queue family for native Vulkan FSR FG (else gfx_family)
+    uint32_t compute_family;                // dedicated async-compute queue family (else gfx_family)
     VkQueue gfx_queue;                      // graphics + present
     VkQueue xfer_queue;                     // equals gfx_queue when xfer_shared
+    VkQueue present_queue;                  // dedicated present queue when available, else gfx_queue
+    VkQueue acquire_queue;                  // dedicated image-acquire queue when available, else gfx_queue
+    VkQueue compute_queue;                  // dedicated async-compute queue when available, else gfx_queue
     int xfer_shared;                        // 1: no separate queue; serialise with gfx_queue
+    uint8_t device_luid[8];                 // VkPhysicalDeviceIDProperties::deviceLUID (DX12 adapter match for XeSS-FG/XeLL)
+    int device_luid_valid;                  // 1 when device_luid is populated
     VmaAllocator vma;
     VkSemaphore timeline;                   // one timeline semaphore; values are issued by vk_sync.c
     VkDebugUtilsMessengerEXT messenger;
@@ -39,6 +47,8 @@ typedef struct VkCtx {
         debug_utils,                       // VK_EXT_debug_utils enabled on the instance (validation or the checkpoints)
         has_nv_reflex,
         has_amd_antilag,
+        has_ext_mem_win32,                  // VK_KHR_external_memory_win32 (Vulkan->DX12 shared textures for XeSS-FG)
+        has_ext_sem_win32,                  // VK_KHR_external_semaphore_win32 (Vulkan->DX12 shared fences for XeSS-FG)
         has_get_surface_caps2,              // VK_KHR_get_surface_capabilities2 on instance (Win32 FSE control)
         has_full_screen_exclusive,          // VK_EXT_full_screen_exclusive on device (disallows FSE hijack / preserves HDR)
         gpu_is_nvidia,
@@ -96,6 +106,7 @@ int vk_gpu_is_rx9000(void);
 int vk_gpu_is_intel(void);
 int vk_gpu_is_intel_arc(void);
 int vk_has_amd_antilag(void);
+int vk_has_reflex(void);
 
 VkCtx *vk_ctx(void);                        // NULL until vk_init() succeeded
 int vk_init(void);                          // idempotent; 1 on success, 0 on failure (reason logged with rt_log)
@@ -145,12 +156,51 @@ void vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, in
 // vk_present_image split in two: vk_present_blit submits the blit and leaves the present waiting, vk_present_flip
 // queues it. The next blit or a swapchain rebuild queues a waiting present first.
 void vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
+typedef struct {
+    int ok;
+    uint32_t sc_idx;
+    uint64_t sc_gen;
+    uint64_t pid;
+    int fg_ready;
+    int fg_prev;
+    int fg_cur;
+    int xefg_mode;
+    uint32_t xefg_slot;
+    uint64_t xefg_sig_val;
+    int xefg_reset;
+    float xefg_dt_ms;
+} VkPresentTicket;
+void vk_present_blit_ticket(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4],
+                            uint64_t pid, uint64_t frame, VkPresentTicket *out);
+void vk_present_flip_ticket(const VkPresentTicket *t);
+int vk_present_fg_frame(float alpha);
+int vk_present_fg_frame_ticket(float alpha, const VkPresentTicket *t);
+uint64_t vk_present_fg_gpu_ns(void);
+int vk_exec_depth_is_inverted(VkImage img);
+int vk_fg_active_multiplier(void);
+int vk_fg_history_ready(void);
+uint64_t vk_reflex_frame_reserve(void);
+void vk_reflex_frame_publish(uint64_t id);
+uint64_t vk_reflex_begin_frame(void);
+uint64_t vk_reflex_current_present_id(void);
+void vk_reflex_marker(int marker);
+void vk_reflex_marker_id(int marker, uint64_t pid);
+void vk_reflex_sleep(void);
+void vk_reflex_sleep_id(uint64_t fid);
+void vk_antilag_sleep(void);
+void vk_antilag_present(void);
+void vk_upscaler_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // FSR 1 on the present (vk_fsr.c): records EASU (+ RCAS) of src's crop rectangle {x, y, w, h} into the rectangle out
 // {x, y, w, h} of dst, a swapchain image in TRANSFER_DST; src is in GENERAL and fmt its format. 0 = nothing recorded
 // (the setting says bilinear, no upscale is needed, or FSR is not available): the caller blits.
 int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int sw, int sh, const int crop[4],
                   VkImage dst, const int out[4]);
 void vk_fsr_release(void);   // before the device goes away
+// Spatial compute upscalers (vk_upscale.c): NVIDIA Image Scaling (NIS) and MAKO 4x4 sharpened cubic scaler.
+enum { VK_UPSCALE_NONE = 0, VK_UPSCALE_NIS = 1, VK_UPSCALE_MAKO = 2 };
+int vk_upscale_record(int mode, VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, const int crop[4],
+                      VkImage dst, const int out[4]);
+void vk_upscale_release(void);   // before the device goes away
 // Colour adjustment on the present (vk_color.c): with TOTK_COLOR_* away from their defaults, records a pass that writes
 // src's crop rectangle {x, y, w, h}, adjusted, into an RGBA16F image of that size in GENERAL and returns it (the caller
 // scales that one instead, crop {0, 0, w, h}); VK_NULL_HANDLE = nothing recorded. src is in GENERAL, fmt its format.
@@ -404,6 +454,7 @@ const VkTexImage *vk_texture_by_id(const dpool_ref *pool, int id, view_t *view, 
 // _locked lookups; vk_texture_slots_gen changes whenever a slot may resolve to another image or view.
 void vk_texture_lock(void);
 void vk_texture_unlock(void);
+int vk_texture_evict_oom_locked(void);
 const VkTexImage *vk_texture_by_id_locked(const dpool_ref *pool, int id, view_t *view, int *has_view);
 VkSampler vk_sampler_by_id_locked(const dpool_ref *pool, int id);
 // The slot's sampler with nearest filtering and no anisotropy: a depth texture read without a compare lands on one texel
@@ -417,6 +468,7 @@ uint32_t vk_texture_slots_gen(void);
 uint64_t vk_texture_slot_token(const dpool_ref *pool, int id);
 uint32_t vk_sampler_gen(void);                      // changes whenever a sampler slot is registered
 void vk_texture_gpu_written(const tex_t *t);        // rendered or copied into by the GPU: no re-upload from storage
+void vk_texture_gpu_written_level(const tex_t *t, uint32_t level);   // single mip level copied/cleared by the GPU
 void vk_texture_storage_bound_locked(const VkTexImage *img);   // bound as a storage image in the recording submission
 uint64_t vk_texture_last_write(const tex_t *t);    // timeline value of the newest submission recorded to write it; 0: none
 size_t vk_texture_texel_span(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint64_t row, uint64_t img);   // bytes ReadTexels spans; 0 for a bad region

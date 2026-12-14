@@ -119,6 +119,8 @@ static void null_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
 }
 
 static void null_finish(void) {}
+__attribute__((weak)) void gfx_frame_start(void) {}
+__attribute__((weak)) void gfx_frame_end_sim(void) {}
 
 static void null_read_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint8_t *dst, uint64_t row,
                              uint64_t img) {

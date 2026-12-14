@@ -567,6 +567,32 @@ void ff_get_target_resolutions(uint32_t *canvas_w, uint32_t *canvas_h, uint32_t 
                 sh = (uint32_t)(ch * pct + 0.5) & ~1u;
             }
         }
+    } else {
+        // When using a native NVN2 temporal upscaler (DLSS 4/4.5, AMD FSR 4/3.1, Intel XeSS 2) with default
+        // render_scale ("game"), honor NS2_UPSCALER_PRESET directly on Fast Fusion's 3D scene buffers (dyna_cb/dyna_db)
+        // so the deferred pipeline renders at the selected preset scale and CDlss upscales natively to full canvas!
+        const char *up = cfg_value("NS2_UPSCALER");
+        int native_temporal = up && (!strcmp(up, "dlss") || !strcmp(up, "fsr4") || !strcmp(up, "fsr3") || !strcmp(up, "xess"));
+        if (native_temporal) {
+            const char *pre = cfg_value("NS2_UPSCALER_PRESET");
+            double frac = 1.0;
+            if (pre && *pre) {
+                if (!strcmp(pre, "ultra_quality")) frac = 0.7666667;
+                else if (!strcmp(pre, "quality")) frac = 2.0 / 3.0;
+                else if (!strcmp(pre, "balanced")) frac = 0.5833333;
+                else if (!strcmp(pre, "performance")) frac = 0.50;
+                else if (!strcmp(pre, "ultra_performance")) frac = 1.0 / 3.0;
+            }
+            if (frac < 0.999) {
+                // Round to exact even 16:9-friendly dimensions (at 4K: 2944x1656, 2560x1440, 2240x1260, 1920x1080, 1280x720).
+                uint32_t tw = ((uint32_t)(cw * frac + 8.0)) & ~15u;
+                uint32_t th = (uint32_t)(((uint64_t)tw * ch + cw / 2u) / cw) & ~1u;
+                if (tw >= 640u && th >= 360u) {
+                    sw = tw;
+                    sh = th;
+                }
+            }
+        }
     }
 
     if (sw < 640u) sw = 640u;
@@ -806,11 +832,12 @@ static void ff_wrap_c3dfx_dlss(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
             uint32_t out_w = cw, out_h = ch;
             int is_ortho_preview = 0;
             char cb_name[64] = {0};
+            uint32_t fb_w = 0, fb_h = 0;
             if (c->x[3] && ff_span_readable(&sc, c->x[3], 8u)) {
                 uint64_t cb = LD64(c->x[3]);
                 if (cb && ff_span_readable(&sc, cb + 0x88ull, 0x48u)) {
-                    uint32_t fb_w = LD32(cb + 0x88ull);
-                    uint32_t fb_h = LD32(cb + 0x8cull);
+                    fb_w = LD32(cb + 0x88ull);
+                    fb_h = LD32(cb + 0x8cull);
                     ff_read_guest_cstr(LD64(cb + 0xc8ull), cb_name, sizeof cb_name);
                     if (ff_is_ortho_preview_buffer(cb_name) && fb_w >= 320u && fb_h >= 180u) {
                         out_w = fb_w;
@@ -819,7 +846,11 @@ static void ff_wrap_c3dfx_dlss(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
                     }
                 }
             }
-            float new_scale = 1.0f, fw = (float)out_w, fh = (float)out_h;
+            // Match C3dFxDlss output scale to out_w / dyna_cb_w (small +0.25 px bias avoids FCVTZU truncation to odd width).
+            float new_scale = (!is_ortho_preview && fb_w >= 320u && out_w > fb_w)
+                                  ? (((float)out_w + 0.25f) / (float)fb_w)
+                                  : 1.0f;
+            float fw = (float)out_w, fh = (float)out_h;
             uint32_t us = 0, uw = 0, uh = 0;
             memcpy(&us, &new_scale, 4);
             memcpy(&uw, &fw, 4);
@@ -834,12 +865,12 @@ static void ff_wrap_c3dfx_dlss(Cpu *c, GuestFn real_fn, uint64_t guest_addr) {
                     rt_log("ff: C3dFxDlss (%s) kept ortho-preview 1:1 out=%ux%u (was %.0fx%.0f)",
                            cb_name, out_w, out_h, old_w, old_h);
                 }
-            } else if (old_scale != 1.0f || old_w != fw || old_h != fh) {
+            } else if (fabsf(old_scale - new_scale) > 0.001f || old_w != fw || old_h != fh) {
                 static int logged = 0;
                 if (!logged) {
                     logged = 1;
-                    rt_log("ff: C3dFxDlss (%s) scale=%.3f->1.000 out=%.0fx%.0f->%ux%u",
-                           cb_name[0] ? cb_name : "scene", old_scale, old_w, old_h, out_w, out_h);
+                    rt_log("ff: C3dFxDlss (%s) in=%ux%u scale=%.3f->%.3f out=%.0fx%.0f->%ux%u",
+                           cb_name[0] ? cb_name : "scene", fb_w, fb_h, old_scale, new_scale, old_w, old_h, out_w, out_h);
                 }
             }
         } else {

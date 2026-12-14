@@ -4,15 +4,15 @@
 
 # 🏁 FF-SlowSeparation
 
-### Fast Fusion, running natively on Windows PC
+### Fast Fusion, running natively on Windows, Linux & Steam Deck
 
 *A 100% Pure-Rust static recompilation of the Nintendo Switch 2 game, not an emulator.*
 
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20%7C%20Steam%20Deck-0078D6?style=for-the-badge&logo=linux&logoColor=white)](#-requirements)
 [![Vulkan](https://img.shields.io/badge/Vulkan-1.4%20%7C%201.3-AC162C?style=for-the-badge&logo=vulkan&logoColor=white)](#-under-the-hood)
 [![Toolchain](https://img.shields.io/badge/pipeline-100%25%20Pure--Rust-DEA584?style=for-the-badge&logo=rust&logoColor=white)](#-under-the-hood)
 [![Game version](https://img.shields.io/badge/game-1.4.0%20%7C%201.0.0-40E0FF?style=for-the-badge&labelColor=0B0A1F)](#-quick-start)
-[![Release](https://img.shields.io/badge/release-0.2.0-FF2E88?style=for-the-badge&labelColor=0B0A1F)](https://github.com/STS78721/SlowSeparation/releases)
+[![Release](https://img.shields.io/badge/release-0.3.0-FF2E88?style=for-the-badge&labelColor=0B0A1F)](https://github.com/STS78721/SlowSeparation/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0%2B-blue?style=for-the-badge)](#-credits--licence)
 
 **[Quick start](#-quick-start)** · **[Features](#-highlights)** · **[Status](#-status)** · **[How it works](#-under-the-hood)** · **[Changelog](CHANGELOG.md)** · **[Credits](#-credits--licence)**
@@ -25,7 +25,7 @@
 > **No game files are included.** You need your own legally dumped copy of **Fast Fusion (`1.4.0` Pure Update or `1.0.0` launch release)** as a `.nup` container or extracted `exefs` + `romfs`. This repository contains only the recompiler, the runtime, the launcher, and the setup tools.
 
 > [!NOTE]
-> **Current release: `0.2.0`** — rebuilt on the **100% Pure-Rust `SteelTemple-RS` pipeline** (zero Python runtime, zero `.NET` runtime) with **dual Fast Fusion `v1.4.0` + `v1.0.0` support**, **automatic Vulkan 1.4 fast-path** (auto-fallback to Vulkan 1.3), **66× faster track loading & zero in-race micro-stutters**, **universal SSE4.2 (`x86-64-v2`) runtime compatibility**, **native Hor+ Ultrawide (`21:9` / `32:9` / `16:10`)**, and **warm-route + GPL shader prewarming**. Clean installs start on a safe, hardware-agnostic baseline (`1920x1080` windowed, Original 1:1 internal resolution, 60 FPS); raise resolution up to native 4K or Ultrawide anytime in `FFLauncher` or in-game (`F1`).
+> **Current release: `0.3.0`** — ships the **complete all-vendor Tier 1 Hybrid graphics, frame-generation & low-latency stack** driven directly by Fast Fusion's native NVN2 engine depth + motion vectors (**3.3–3.4× lower 4K GPU load** across **NVIDIA Streamline DLSS 4/4.5 + DLSS-G 2×–6× MFG + Reflex**, **AMD FSR 4.1.2 ML / 3.1.6 + Native Vulkan AMD FSR Frame Generation with HUD protection + Anti-Lag 2**, **Intel XeSS 2/3 + Intel XeSS-FG + Intel XeLL**, **Universal GPU Optical-Flow FG 2×–4×**, **FSR 1.0 / NIS / MAKO**, and **Experimental Pure-Vulkan Frame Warp** off by default), **OLED VRR flicker guards**, **native Linux & Steam Deck AppImage**, **direct in-place `.nup` RomFS (`TOTKRFS2`, zero duplication)**, **single-file `shader-cache.pack` (`TKSPACK1`)**, **tear-free `VK_PRESENT=fifo` default**, and **`#26` long-session render-target OOM recovery** on top of the 100% Pure-Rust `SteelTemple-RS` pipeline, dual `v1.4.0` + `v1.0.0` support, automatic Vulkan 1.4 fast-path, and universal SSE4.2 (`x86-64-v2`) runtime compatibility. Clean installs start on a safe, hardware-agnostic baseline (`1920x1080` windowed, Original 1:1 internal resolution, `fifo` V-Sync, FSR 1.0, FG/Latency/Frame Warp Off).
 
 ## ✨ Highlights
 
@@ -39,8 +39,8 @@ Every ARM64 instruction of `main`, `subsdk0`, `subsdk1`, and `sdk` is lifted ahe
 ### ⚡ Automatic Vulkan 1.4 Fast-Path & 66× Faster Loads
 Automatically activates **Vulkan 1.4** (`maintenance5`, `maintenance6`, `host_image_copy`, `uint8` indices) on supported drivers with transparent Vulkan 1.3 fallback (`NS2_VK14=0` toggle). Span-cached memory validation eliminates track-load freezes (Mercium load cut from **25.7s → 0.38s**) and in-race allocation spikes for a locked **60.0 FPS**.
 
-### 🔭 True 1:1 Resolution (up to 4K) & Hor+ Ultrawide
-Renders natively at **1:1** (`720p`, `900p`, `1080p`, `1440p`, `2160p` 4K, and **Hor+ Ultrawide** `2560x1080` / `3440x1440` / `5120x1440` / `1920x1200`), with dynamic resolution shrink disabled, AMD FSR 1.0, 16× anisotropic filtering, and full skybox/cloud/mountain rendering.
+### 🔭 Tier 1 Hybrid Upscaling, Frame Gen & Low Latency
+Feeds Fast Fusion's native NVN2 engine depth and motion vectors directly into **NVIDIA DLSS 4/4.5 + DLSS-G (2×–6× MFG) + Reflex**, **AMD FSR 4.1.2 ML / 3.1.6 + Native Vulkan AMD FSR FG (with 3-layer HUD protection) + Anti-Lag 2**, and **Intel XeSS 2/3 + XeSS-FG + XeLL** (**3.3–3.4× lower 4K GPU load**, OLED VRR flicker guards), alongside **Universal Compute Optical-Flow FG (2×–4×)**, **AMD FSR 1.0 (default) / NVIDIA NIS / MAKO**, **Experimental Pure-Vulkan Frame Warp** (off by default), and native 4K & Hor+ Ultrawide (`21:9` / `32:9` / `16:10`).
 
 </td>
 <td width="50%" valign="top">
@@ -48,8 +48,8 @@ Renders natively at **1:1** (`720p`, `900p`, `1080p`, `1440p`, `2160p` 4K, and *
 ### 🎮 Dual Version (`1.4.0` + `1.0.0`) & 4-Player Split-Screen
 Supports both **Fast Fusion `v1.4.0` (Pure Update)** and **`v1.0.0` (Launch Release)** automatically in one runtime (`libffrt.a`), with 4-player local split-screen controllers (`P1`–`P4`), per-player button layouts, HD Rumble, and motion sensors.
 
-### 🖥️ Native MSVC Setup Wizard & Rust `FFLauncher`
-Install cleanly with **`Full-Setup-Wizard.exe`** (~81 MiB) or **`Portable-StandAlone.zip`**. The native Rust `FFLauncher` verifies `.nup` or folder dumps, overlays `v1.4.0` updates automatically, compiles `ff.exe` with live Ninja progress, and includes **1-click Shader Prewarming** (muted warm route + `--prepare-shaders` GPL cache warm-up).
+### 🖥️ Native Windows Setup Wizard, Linux AppImage & Rust `FFLauncher`
+Install cleanly on Windows with **`Full-Setup-Wizard.exe`** or **`Portable-StandAlone.zip`**, or run natively on **Linux & Steam Deck** via the self-contained **`x86_64.AppImage`** (Steam Runtime 3 Sniper glibc 2.31, zero Python/Proton, bundled AMD FSR 4.1.2 INT8 Lite / 3.1.6 bridge). The native Rust `FFLauncher` verifies `.nup` or folder dumps, mounts `.nup` RomFS in-place with zero duplication, compiles `ff` with live Ninja progress, and includes **1-click Shader Prewarming**.
 
 ### 🛡️ Universal SSE4.2 Runtime & Locale Safety
 Shipped `libffrt.a` targets universal **`x86-64-v2` (SSE4.2)** with runtime CPUID-gated AVX preemption so older CPUs never hit illegal-instruction crashes, while client builds automatically tune generated code for your CPU. Game Language clamps cleanly to Fast Fusion's 6 shipped languages (`en-US`, `ja`, `fr`, `de`, `it`, `es`).
@@ -74,9 +74,10 @@ Shipped `libffrt.a` targets universal **`x86-64-v2` (SSE4.2)** with runtime CPUI
 
 **1. Install FF-SlowSeparation**
 
-Download the latest **`0.2.0`** release from the **[Releases page](https://github.com/STS78721/SlowSeparation/releases)**:
-- Run **`SteelTemple-FF-SlowSeparation-0.2.0-Full-Setup-Wizard.exe`** (no administrator rights needed), or extract **`Portable-StandAlone.zip`**.
-- Upgrading from Alpha `0.1.x`? Run **`Full-Setup-Wizard.exe`** or extract **`Update.zip`** over your existing folder — your `profile/` saves and `ff.ini` settings are preserved untouched.
+Download the latest **`0.3.0`** release from the **[Releases page](https://github.com/STS78721/SlowSeparation/releases)**:
+- **Windows:** Run **`SteelTemple-FF-SlowSeparation-0.3.0-Full-Setup-Wizard.exe`** (no administrator rights needed), or extract **`Portable-StandAlone.zip`**.
+- **Linux & Steam Deck:** Download **`SteelTemple-FF-SlowSeparation-0.3.0-x86_64.AppImage`**, mark it executable (`chmod +x`), and launch it directly (Desktop Mode or added as a Non-Steam Game in SteamOS Gaming Mode).
+- Upgrading from `0.2.0` or Alpha `0.1.x` on Windows? Run **`Full-Setup-Wizard.exe`** or extract **`Update.zip`** over your existing folder — your `profile/` saves and `ff.ini` settings are preserved untouched.
 
 **2. Set up from your Fast Fusion `1.4.0` or `1.0.0` dump**
 
@@ -93,7 +94,7 @@ Click **RUN SETUP & BUILD GAME**. `st-recomp.exe` verifies all 6 ExeFS SHA-256 h
 
 | | Minimum | Recommended |
 |---|---|---|
-| OS | Windows 10 64-bit | Windows 11 64-bit |
+| OS | Windows 10 64-bit / Linux x86-64 (glibc 2.31+) | Windows 11 64-bit / SteamOS (Steam Deck) or modern Linux |
 | CPU | x86-64 with SSE4.2 (`x86-64-v2`) | 8+ cores with AVX2 (`x86-64-v3`) |
 | GPU | Vulkan 1.3, 6 GB VRAM | Vulkan 1.4 GPU (NVIDIA RTX 30/40/50 or AMD RX 6000/7000/9000), 8+ GB VRAM (12+ GB for 4K) |
 | RAM | 16 GB | 32 GB |
@@ -127,11 +128,11 @@ flowchart LR
 - **CPU:** Fast Fusion's ARM64 modules (`main`, `subsdk0`, `subsdk1`, `sdk`) are statically lifted to C by `st-recomp.exe` in under a second; [`runtime/`](runtime/) supplies Horizon OS services, memory management, audio, 4-player input, and the settings UI.
 - **GPU:** Switch 2 NVN 2 commands translate onto **Vulkan 1.4** (automatic fallback to Vulkan 1.3) with Graphics Pipeline Libraries, Pure-Rust Ampere (`SM86`) SPIR-V compilation (`st-sm86-spirv`), GPU block-linear deswizzling, AMD FSR 1.0, and frame pacing.
 - **Resolution & Ultrawide:** [`runtime/resolution.c`](runtime/resolution.c) hooks both `v1.4.0` and `v1.0.0` canvas setters, camera frame-buffer scaling, render-target builders, DLSS setup, and pool sizing (`video:buffers`), with span-cached memory checks (`plat_mem_readable_span`) for zero-stall texture allocation.
-- **Release versioning:** [`VERSION`](VERSION) drives the version label across the Setup Wizard, `FFLauncher`, Windows Installed Apps, and the F1 menu (`0.2.0`), alongside [`CHANGELOG.md`](CHANGELOG.md).
+- **Release versioning:** [`VERSION`](VERSION) drives the version label across the Setup Wizard, `FFLauncher`, Windows Installed Apps, Linux AppImage, and the F1 menu (`0.3.0`), alongside [`CHANGELOG.md`](CHANGELOG.md).
 
 ## 🙏 Credits & licence
 
-Part of the SteelTemple recomp family alongside **[SkywardTears](https://github.com/STS78721/SkywardTears)**, **[WildWinds](https://github.com/STS78721/WildWinds)**, **[MKW-THWOMP](https://github.com/STS78721/MKW-THWOMP)**, **[YATMB](https://github.com/STS78721/YATMB)**, **[dkb-BANANAS](https://github.com/STS78721/dkb-BANANAS)**, **[ORBIT](https://github.com/STS78721/ORBIT)**, **[SUNHOUND](https://github.com/STS78721/SUNHOUND)**, **[MTF-ShadowRacket](https://github.com/STS78721/MTF-ShadowRacket)**, and **[SMBWONDERBLOOM](https://github.com/STS78721/SMBWONDERBLOOM)**. Built on **SteelTemple-RS**, **Universal NS2 to PC**, **TotK Recomp**, **Eglantine** (Ampere SM86 shader lowering), **Ryujinx**, **MacNativeGames**, **SDL3**, **Dear ImGui**, **Vulkan Memory Allocator (VMA)**, **libopus**, **libvpx**, **dav1d**, **zstd**, and **FidelityFX FSR**.
+Part of the SteelTemple recomp family alongside **[SkywardTears](https://github.com/STS78721/SkywardTears)**, **[WildWinds](https://github.com/STS78721/WildWinds)**, **[MKW-THWOMP](https://github.com/STS78721/MKW-THWOMP)**, **[YATMB](https://github.com/STS78721/YATMB)**, **[dkb-BANANAS](https://github.com/STS78721/dkb-BANANAS)**, **[ORBIT](https://github.com/STS78721/ORBIT)**, **[SUNHOUND](https://github.com/STS78721/SUNHOUND)**, **[MTF-ShadowRacket](https://github.com/STS78721/MTF-ShadowRacket)**, and **[SMBWONDERBLOOM](https://github.com/STS78721/SMBWONDERBLOOM)**. Built on **SteelTemple-RS** (`st-recomp`, `st-sm86-spirv`, `st-launcher`), **Universal NS2 to PC**, **TotK Recomp**, **Eglantine** (Ampere SM86 shader lowering), **Ryujinx**, **MacNativeGames**, **SDL3**, **Dear ImGui**, **Vulkan Memory Allocator (VMA)**, **NVIDIA Streamline SDK**, **AMD FidelityFX SDK 2.4.0** (FSR 4 / 3.1 / FSR-FG & `ffx-vk-linux`), **Intel XeSS SDK** (XeSS / XeSS-FG / XeLL), **MAKO Spatial Scaler**, **libopus**, **libvpx**, **dav1d**, and **zstd**.
 
 Licensed under the **GNU GPL v3 or later** (see [`LICENSE`](LICENSE)); permissive and third-party notices are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
